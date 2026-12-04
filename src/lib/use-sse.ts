@@ -1,2 +1,136 @@
-// Clean starter module — implement per docs/team-15-members.md.
-export {};
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { API_BASE_URL, getAccessToken, isDemoMode } from "@/lib/api-client";
+
+interface UseSseOptions<T> {
+  path: string;
+  enabled?: boolean;
+  onEvent: (data: T) => void;
+  onFallbackPoll?: () => void;
+  pollIntervalMs?: number;
+}
+
+export function useSse<T>({
+  path,
+  enabled = true,
+  onEvent,
+  onFallbackPoll,
+  pollIntervalMs = 5000,
+}: UseSseOptions<T>) {
+  const [connected, setConnected] = useState(false);
+  const [usingPolling, setUsingPolling] = useState(false);
+  const onEventRef = useRef(onEvent);
+  const onPollRef = useRef(onFallbackPoll);
+
+  useEffect(() => {
+    onEventRef.current = onEvent;
+    onPollRef.current = onFallbackPoll;
+  }, [onEvent, onFallbackPoll]);
+
+  useEffect(() => {
+    if (!enabled || isDemoMode()) {
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+    let retryAttempt = 0;
+    let currentController: AbortController | null = null;
+
+    const startPolling = () => {
+      if (cancelled || pollTimer !== null || !onPollRef.current) return;
+      setUsingPolling(true);
+      pollTimer = window.setInterval(() => {
+        onPollRef.current?.();
+      }, pollIntervalMs);
+    };
+
+    const stopPolling = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      setUsingPolling(false);
+    };
+
+    async function connectStream() {
+      if (cancelled) return;
+      currentController = new AbortController();
+      const token = getAccessToken();
+      const headers: Record<string, string> = { Accept: "text/event-stream" };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      try {
+        const response = await fetch(`${API_BASE_URL}${path}`, {
+          headers,
+          signal: currentController.signal,
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE HTTP ${response.status}`);
+        }
+
+        retryAttempt = 0;
+        setConnected(true);
+        stopPolling();
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+
+          for (const frame of frames) {
+            const dataLines = frame
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trim());
+            if (dataLines.length === 0) continue;
+            const raw = dataLines.join("\n");
+            try {
+              const parsed = JSON.parse(raw) as T;
+              onEventRef.current(parsed);
+            } catch {
+              // ignore heartbeat / non-JSON frames
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setConnected(false);
+          startPolling();
+          const backoffMs = Math.min(30000, 1000 * 2 ** retryAttempt);
+          retryAttempt += 1;
+          reconnectTimer = window.setTimeout(() => {
+            void connectStream();
+          }, backoffMs);
+        }
+      }
+    }
+
+    void connectStream();
+
+    return () => {
+      cancelled = true;
+      currentController?.abort();
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      stopPolling();
+    };
+  }, [path, enabled, pollIntervalMs]);
+
+  const active = enabled && !isDemoMode();
+  return {
+    connected: active ? connected : false,
+    usingPolling: active ? usingPolling : false,
+  };
+}

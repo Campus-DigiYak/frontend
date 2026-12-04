@@ -1,8 +1,277 @@
-export default function VendorPage() {
+"use client";
+
+import Link from "next/link";
+import { useState, type FormEvent } from "react";
+import { ArrowRight, KeyRound, MessageCircle, PlusCircle, Store } from "lucide-react";
+import { MobileBottomNav } from "@/components/ui/MobileBottomNav";
+import { useAuth } from "@/context/AuthContext";
+import { apiClient, emitToast } from "@/lib/api-client";
+import { DEMO_LANDMARKS } from "@/lib/demo-data";
+import { formatPesewas, isValidGhanaMsisdn, toGhanaMsisdn } from "@/lib/money";
+import type { DeliveryOrder, PaymentMethod } from "@/types/digiyak";
+
+export default function VendorDispatchPage() {
+  const { user } = useAuth();
+  const campusId = user?.campus_id || "ug-legon";
+
+  const [pickupId, setPickupId] = useState(DEMO_LANDMARKS[3].id);
+  const [dropoffId, setDropoffId] = useState(DEMO_LANDMARKS[0].id);
+  const [recipientName, setRecipientName] = useState("");
+  const [recipientPhone, setRecipientPhone] = useState("");
+  const [notes, setNotes] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("VENDOR_WALLET");
+  const [submitting, setSubmitting] = useState(false);
+  const [dispatches, setDispatches] = useState<
+    { order: DeliveryOrder; payUrl?: string }[]
+  >([]);
+
+  async function handleQuickDispatch(e: FormEvent) {
+    e.preventDefault();
+    if (!isValidGhanaMsisdn(recipientPhone)) {
+      emitToast({
+        level: "error",
+        title: "Invalid Phone",
+        message: "Enter a valid Ghana phone number (e.g. 0501234567).",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const order = await apiClient.createDelivery({
+        campus_id: campusId,
+        source: "VENDOR_PARTNER",
+        package_category: "PREPAID_FOOD",
+        package_notes: notes.trim() || undefined,
+        pickup_landmark_id: pickupId,
+        dropoff_landmark_id: dropoffId,
+        recipient_name: recipientName.trim(),
+        recipient_phone: toGhanaMsisdn(recipientPhone),
+        payment_method: paymentMethod,
+      });
+
+      let payUrl: string | undefined;
+      if (paymentMethod === "MOMO_PREPAID") {
+        const link = await apiClient.createPaymentLink(order.id).catch(() => null);
+        payUrl = link?.pay_url;
+      }
+
+      setDispatches((prev) => [{ order, payUrl }, ...prev]);
+      setRecipientName("");
+      setRecipientPhone("");
+      setNotes("");
+      emitToast({
+        level: "success",
+        title: "Dispatched!",
+        message: `${order.tracking_code} created. Pickup Code: ${order.pickup_code || "Ready"}`,
+      });
+    } catch {
+      // handled
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const inputClass =
+    "w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500";
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-2 p-6">
-      <h1 className="text-xl font-semibold text-emerald-400">Digiyak — vendor</h1>
-      <p className="text-sm text-zinc-400">Clean starter route ready for implementation.</p>
+    <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-md space-y-5 px-4 pb-28 pt-5 md:max-w-5xl md:px-6 md:pb-12 md:pt-8">
+      <header className="flex items-center justify-between">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+            <Store className="h-3 w-3" />
+            VENDOR PARTNER
+          </span>
+          <h1 className="mt-1.5 text-xl font-bold text-zinc-900 sm:text-2xl dark:text-white">
+            Quick Dispatch Board
+          </h1>
+        </div>
+        <Link
+          href="/deliveries/new"
+          className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 hover:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+        >
+          Full Map Wizard
+        </Link>
+      </header>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        <form
+          onSubmit={handleQuickDispatch}
+          className="space-y-3.5 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70"
+        >
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-900 dark:text-white">
+            <PlusCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            Create Order Dispatch
+          </h2>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label htmlFor="v-pickup" className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                Shop / Stall
+              </label>
+              <select id="v-pickup" value={pickupId} onChange={(e) => setPickupId(e.target.value)} className={inputClass}>
+                {DEMO_LANDMARKS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="v-dropoff" className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                Customer Hostel
+              </label>
+              <select id="v-dropoff" value={dropoffId} onChange={(e) => setDropoffId(e.target.value)} className={inputClass}>
+                {DEMO_LANDMARKS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <input
+              type="text"
+              required
+              value={recipientName}
+              onChange={(e) => setRecipientName(e.target.value)}
+              placeholder="Customer Name"
+              className={inputClass}
+            />
+            <input
+              type="tel"
+              required
+              value={recipientPhone}
+              onChange={(e) => setRecipientPhone(e.target.value)}
+              placeholder="0501234567"
+              className={inputClass}
+            />
+          </div>
+
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Order items (e.g. 2x Jollof + Chicken)"
+            className={inputClass}
+          />
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("VENDOR_WALLET")}
+              className={`rounded-xl border py-2 text-xs font-semibold ${
+                paymentMethod === "VENDOR_WALLET"
+                  ? "border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                  : "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
+              }`}
+            >
+              Vendor Wallet
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("MOMO_PREPAID")}
+              className={`rounded-xl border py-2 text-xs font-semibold ${
+                paymentMethod === "MOMO_PREPAID"
+                  ? "border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                  : "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
+              }`}
+            >
+              Send MoMo Link
+            </button>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60"
+          >
+            {submitting ? "Dispatching..." : "Dispatch Runner"}
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </form>
+
+        <section className="space-y-3 lg:col-span-7">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            Active Vendor Dispatches ({dispatches.length})
+          </h2>
+
+          {dispatches.length === 0 ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
+              Create a dispatch on the left to generate a Runner Pickup Code &amp; WhatsApp Payment Link.
+            </div>
+          ) : (
+            dispatches.map(({ order, payUrl }) => {
+              const fullPayUrl =
+                typeof window !== "undefined" && payUrl
+                  ? `${window.location.origin}${payUrl}`
+                  : payUrl;
+              const waHref = fullPayUrl
+                ? `https://wa.me/?text=${encodeURIComponent(
+                    `Pay for your order (${order.tracking_code}): ${fullPayUrl}`
+                  )}`
+                : "";
+
+              return (
+                <div
+                  key={order.id}
+                  className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/75"
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                        {order.tracking_code}
+                      </span>
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                        {order.recipient_name} → {order.dropoff_landmark.name}
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {formatPesewas(order.delivery_fee_pesewas)} • {order.payment_method}
+                      </p>
+                    </div>
+                    {order.pickup_code && (
+                      <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-center dark:border-zinc-800 dark:bg-zinc-950">
+                        <p className="flex items-center gap-1 text-[10px] text-zinc-500">
+                          <KeyRound className="h-3 w-3 text-amber-500" />
+                          Pickup Code
+                        </p>
+                        <p className="font-mono text-base font-bold text-amber-600 dark:text-amber-300">
+                          {order.pickup_code}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex gap-2">
+                    <Link
+                      href={`/track/${encodeURIComponent(order.tracking_code)}`}
+                      className="flex-1 rounded-xl border border-zinc-300 bg-zinc-50 py-2 text-center text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                    >
+                      Track Live
+                    </Link>
+                    {waHref && (
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500/20 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WhatsApp Pay Link
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </section>
+      </div>
+
+      <MobileBottomNav />
     </main>
   );
 }
