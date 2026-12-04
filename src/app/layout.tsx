@@ -1,5 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AuthProvider } from "@/context/AuthContext";
+import { ThemeProvider } from "@/context/ThemeContext";
+import { SiteNav } from "@/components/ui/SiteNav";
+import { PwaInstallBanner } from "@/components/ui/PwaInstallBanner";
+import { ToastViewport } from "@/components/ui/ToastViewport";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,9 +21,16 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en">
-      <body className="min-h-dvh bg-zinc-950 text-zinc-100 antialiased">
-        {children}
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="min-h-dvh bg-zinc-50 text-zinc-900 antialiased transition-colors dark:bg-zinc-950 dark:text-zinc-100">
+        <ThemeProvider>
+          <AuthProvider>
+            <SiteNav />
+            <ToastViewport />
+            {children}
+            <PwaInstallBanner />
+          </AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   );
