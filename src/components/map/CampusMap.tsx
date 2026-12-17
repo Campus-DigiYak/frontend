@@ -27,7 +27,7 @@ const CATEGORY_COLORS: Record<LandmarkCategory, string> = {
 interface CampusMapProps {
   centerLat: number;
   centerLng: number;
-  boundary?: CampusBoundaryGeoJson;
+  boundary?: CampusBoundaryGeoJson | null;
   landmarks?: Landmark[];
   pickupLandmarkId?: string;
   dropoffLandmarkId?: string;

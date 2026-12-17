@@ -1,23 +1,26 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
+  Building2,
   CheckCircle2,
   ClipboardList,
   MapPinPlus,
   Scale,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
+  UserPlus,
 } from "lucide-react";
 import { CampusMap } from "@/components/map/CampusMap";
+import { ApiErrorAlert } from "@/components/ui/ApiErrorAlert";
 import { MobileBottomNav } from "@/components/ui/MobileBottomNav";
 import { useAuth } from "@/context/AuthContext";
 import { apiClient, emitToast } from "@/lib/api-client";
-import { DEMO_AUDIT_LOGS, DEMO_LEDGER_AUDIT, DEMO_MAP_DATA } from "@/lib/demo-data";
 import { formatPesewas } from "@/lib/money";
 import type {
   AuditLogEntry,
+  Campus,
   CampusMapData,
   LandmarkCategory,
   LedgerAuditSummary,
@@ -33,36 +36,106 @@ const LANDMARK_CATEGORIES: LandmarkCategory[] = [
 ];
 
 export default function AdminPortalPage() {
-  const { user, activeRole, enableDemoMode, setActiveRole } = useAuth();
-  const campusId = user?.campus_id || "ug-legon";
+  const { user, isAuthenticated, activeRole, setActiveRole } = useAuth();
   const isAdmin = activeRole === "CAMPUS_ADMIN" || activeRole === "SUPER_ADMIN";
   const isSuperAdmin = activeRole === "SUPER_ADMIN";
 
-  const [tab, setTab] = useState<"landmarks" | "ledger" | "audit">("landmarks");
-  const [mapData, setMapData] = useState<CampusMapData>(DEMO_MAP_DATA);
+  const [tab, setTab] = useState<"landmarks" | "ledger" | "audit" | "campuses">("landmarks");
+  const [campuses, setCampuses] = useState<Campus[]>([]);
+  const [selectedCampusId, setSelectedCampusId] = useState<string>(user?.campusId || "");
+  const [mapData, setMapData] = useState<CampusMapData | null>(null);
+  const [loadingMap, setLoadingMap] = useState(false);
+  const [mapError, setMapError] = useState<unknown>(null);
+
   const [droppedPin, setDroppedPin] = useState<{ lat: number; lng: number } | null>(null);
   const [lmName, setLmName] = useState("");
   const [lmCategory, setLmCategory] = useState<LandmarkCategory>("HOSTEL");
+  const [lmZoneId, setLmZoneId] = useState("");
   const [lmDesc, setLmDesc] = useState("");
   const [savingLandmark, setSavingLandmark] = useState(false);
+  const [landmarkError, setLandmarkError] = useState<unknown>(null);
 
-  const [ledgerAudit, setLedgerAudit] = useState<LedgerAuditSummary>(DEMO_LEDGER_AUDIT);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(DEMO_AUDIT_LOGS);
+  const [ledgerAudit, setLedgerAudit] = useState<LedgerAuditSummary | null>(null);
+  const [ledgerError, setLedgerError] = useState<unknown>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditError, setAuditError] = useState<unknown>(null);
+
+  // Super Admin: create campus & appoint admin
+  const [campusName, setCampusName] = useState("");
+  const [campusCode, setCampusCode] = useState("");
+  const [campusLat, setCampusLat] = useState("5.6506");
+  const [campusLng, setCampusLng] = useState("-0.1869");
+  const [savingCampus, setSavingCampus] = useState(false);
+  const [campusCreateError, setCampusCreateError] = useState<unknown>(null);
+
+  const [appointUserId, setAppointUserId] = useState("");
+  const [appointCampusId, setAppointCampusId] = useState("");
+  const [appointing, setAppointing] = useState(false);
+
+  const userCampusId = user?.campusId;
+
+  const loadCampusesAndMap = useCallback(async () => {
+    setLoadingMap(true);
+    setMapError(null);
+    try {
+      const list = await apiClient.getCampuses();
+      setCampuses(list);
+      const targetId = selectedCampusId || userCampusId || list[0]?.id || "";
+      setSelectedCampusId(targetId);
+      setAppointCampusId((prev) => prev || targetId);
+
+      if (targetId) {
+        const data = await apiClient.getCampusMapData(targetId);
+        setMapData(data);
+        if (data.zones.length > 0) {
+          setLmZoneId((prev) => prev || data.zones[0].id);
+        }
+      } else {
+        setMapData(null);
+      }
+    } catch (err) {
+      setMapError(err);
+    } finally {
+      setLoadingMap(false);
+    }
+  }, [selectedCampusId, userCampusId]);
+
+  const loadLedger = useCallback(async () => {
+    setLedgerError(null);
+    try {
+      const data = isSuperAdmin
+        ? await apiClient.getSuperAdminGlobalLedger()
+        : await apiClient.getAdminLedgerAudit();
+      setLedgerAudit(data);
+    } catch (err) {
+      setLedgerError(err);
+    }
+  }, [isSuperAdmin]);
+
+  const loadAuditLogs = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setAuditError(null);
+    try {
+      const logs = await apiClient.getAuditLogs();
+      setAuditLogs(logs);
+    } catch (err) {
+      setAuditError(err);
+    }
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     if (!isAdmin) return;
-    apiClient.getCampusMapData(campusId).then(setMapData).catch(() => {});
-    const ledgerReq = isSuperAdmin
-      ? apiClient.getSuperAdminGlobalLedger()
-      : apiClient.getAdminLedgerAudit();
-    ledgerReq.then(setLedgerAudit).catch(() => {});
-    if (isSuperAdmin) {
-      apiClient.getAuditLogs().then(setAuditLogs).catch(() => {});
-    }
-  }, [campusId, isAdmin, isSuperAdmin]);
+    const timer = window.setTimeout(() => {
+      void loadCampusesAndMap();
+      void loadLedger();
+      void loadAuditLogs();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, loadCampusesAndMap, loadLedger, loadAuditLogs]);
 
   async function handleCreateLandmark(e: FormEvent) {
     e.preventDefault();
+    if (!selectedCampusId) return;
     if (!droppedPin) {
       emitToast({
         level: "error",
@@ -72,18 +145,21 @@ export default function AdminPortalPage() {
       return;
     }
     setSavingLandmark(true);
+    setLandmarkError(null);
     try {
-      const created = await apiClient.createLandmark(campusId, {
+      const created = await apiClient.createLandmark(selectedCampusId, {
         name: lmName.trim(),
         category: lmCategory,
         lat: droppedPin.lat,
         lng: droppedPin.lng,
-        description: lmDesc.trim() || undefined,
+        zoneId: lmZoneId || undefined,
+        instructionsHint: lmDesc.trim() || undefined,
       });
-      setMapData((prev) => ({
-        ...prev,
-        landmarks: [...prev.landmarks, created],
-      }));
+      setMapData((prev) =>
+        prev
+          ? { ...prev, landmarks: [...prev.landmarks, created] }
+          : prev
+      );
       setLmName("");
       setLmDesc("");
       setDroppedPin(null);
@@ -92,10 +168,57 @@ export default function AdminPortalPage() {
         title: "Landmark Added",
         message: `${created.name} is now live on the campus map.`,
       });
-    } catch {
-      // handled by apiClient
+    } catch (err) {
+      setLandmarkError(err);
     } finally {
       setSavingLandmark(false);
+    }
+  }
+
+  async function handleCreateCampus(e: FormEvent) {
+    e.preventDefault();
+    setSavingCampus(true);
+    setCampusCreateError(null);
+    try {
+      const created = await apiClient.createCampus({
+        name: campusName.trim(),
+        code: campusCode.trim().toUpperCase(),
+        centerLat: Number(campusLat),
+        centerLng: Number(campusLng),
+      });
+      setCampuses((prev) => [...prev, created]);
+      setSelectedCampusId(created.id);
+      setCampusName("");
+      setCampusCode("");
+      emitToast({
+        level: "success",
+        title: "Campus Created",
+        message: `${created.name} (${created.code}) is now active.`,
+      });
+      await loadCampusesAndMap();
+    } catch (err) {
+      setCampusCreateError(err);
+    } finally {
+      setSavingCampus(false);
+    }
+  }
+
+  async function handleAppointAdmin(e: FormEvent) {
+    e.preventDefault();
+    if (!appointUserId.trim() || !appointCampusId) return;
+    setAppointing(true);
+    try {
+      await apiClient.appointCampusAdmin({
+        userId: appointUserId.trim(),
+        campusId: appointCampusId,
+      });
+      setAppointUserId("");
+      emitToast({ level: "success", message: "Campus Admin appointed." });
+      await loadAuditLogs();
+    } catch {
+      // handled
+    } finally {
+      setAppointing(false);
     }
   }
 
@@ -108,17 +231,18 @@ export default function AdminPortalPage() {
             Admin Access Required
           </h1>
           <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
-            This portal is restricted to `CAMPUS_ADMIN` and `SUPER_ADMIN` roles.
+            This portal is restricted to <code className="font-mono">CAMPUS_ADMIN</code> and{" "}
+            <code className="font-mono">SUPER_ADMIN</code> roles.
           </p>
           <div className="mt-5 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => void enableDemoMode("SUPER_ADMIN")}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Preview as Super Admin (Demo)
-            </button>
+            {!isAuthenticated && (
+              <Link
+                href="/login"
+                className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+              >
+                Sign in as Admin
+              </Link>
+            )}
             {user?.roles.includes("CAMPUS_ADMIN") && (
               <button
                 type="button"
@@ -126,6 +250,15 @@ export default function AdminPortalPage() {
                 className="rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
               >
                 Switch to Campus Admin
+              </button>
+            )}
+            {user?.roles.includes("SUPER_ADMIN") && (
+              <button
+                type="button"
+                onClick={() => setActiveRole("SUPER_ADMIN")}
+                className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+              >
+                Switch to Super Admin
               </button>
             )}
           </div>
@@ -151,11 +284,11 @@ export default function AdminPortalPage() {
           </h1>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-200 bg-white p-1 text-xs sm:w-80 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-wrap gap-1.5 rounded-2xl border border-zinc-200 bg-white p-1 text-xs dark:border-zinc-800 dark:bg-zinc-900">
           <button
             type="button"
             onClick={() => setTab("landmarks")}
-            className={`rounded-xl py-2 font-semibold transition ${
+            className={`rounded-xl px-3 py-2 font-semibold transition ${
               tab === "landmarks" ? "bg-emerald-500 text-zinc-950" : "text-zinc-600 dark:text-zinc-400"
             }`}
           >
@@ -164,7 +297,7 @@ export default function AdminPortalPage() {
           <button
             type="button"
             onClick={() => setTab("ledger")}
-            className={`rounded-xl py-2 font-semibold transition ${
+            className={`rounded-xl px-3 py-2 font-semibold transition ${
               tab === "ledger" ? "bg-emerald-500 text-zinc-950" : "text-zinc-600 dark:text-zinc-400"
             }`}
           >
@@ -173,173 +306,359 @@ export default function AdminPortalPage() {
           <button
             type="button"
             onClick={() => setTab("audit")}
-            className={`rounded-xl py-2 font-semibold transition ${
+            className={`rounded-xl px-3 py-2 font-semibold transition ${
               tab === "audit" ? "bg-emerald-500 text-zinc-950" : "text-zinc-600 dark:text-zinc-400"
             }`}
           >
             Audit Logs
           </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab("campuses")}
+              className={`rounded-xl px-3 py-2 font-semibold transition ${
+                tab === "campuses" ? "bg-emerald-500 text-zinc-950" : "text-zinc-600 dark:text-zinc-400"
+              }`}
+            >
+              Campuses
+            </button>
+          )}
         </div>
       </header>
 
       {tab === "landmarks" && (
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-          <div className="space-y-2 lg:col-span-7">
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Tap anywhere on the map to drop coordinates for a new campus landmark.
-            </p>
+        <section className="space-y-4">
+          {mapError ? <ApiErrorAlert error={mapError} onRetry={() => void loadCampusesAndMap()} /> : null}
 
-            <CampusMap
-              centerLat={mapData.campus.center_lat}
-              centerLng={mapData.campus.center_lng}
-              boundary={mapData.boundary}
-              landmarks={mapData.landmarks}
-              droppedPin={droppedPin}
-              onMapClick={(lat, lng) => setDroppedPin({ lat, lng })}
-              heightClassName="h-56 lg:h-[400px]"
-            />
-          </div>
-
-          <form
-            onSubmit={handleCreateLandmark}
-            className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70"
-          >
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-white">
-                <MapPinPlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                Create Landmark
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                {droppedPin ? `${droppedPin.lat}, ${droppedPin.lng}` : "No pin dropped"}
-              </span>
+          {campuses.length > 0 && (
+            <div className="flex items-center gap-3">
+              <label htmlFor="admin-campus-select" className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                Active Campus:
+              </label>
+              <select
+                id="admin-campus-select"
+                value={selectedCampusId}
+                onChange={(e) => setSelectedCampusId(e.target.value)}
+                className="rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              >
+                {campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+              </select>
             </div>
+          )}
 
-            <input
-              type="text"
-              required
-              value={lmName}
-              onChange={(e) => setLmName(e.target.value)}
-              placeholder="Landmark Name (e.g. Jean Nelson Aka Hall)"
-              className={inputClass}
-            />
+          {loadingMap ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/70">
+              Loading campus map...
+            </div>
+          ) : !mapData ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400">
+              No campus selected or configured yet.{" "}
+              {isSuperAdmin
+                ? "Switch to the Campuses tab to create the first university campus."
+                : "A Super Admin must create a campus first."}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+              <div className="space-y-2 lg:col-span-7">
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Tap anywhere on the map to drop coordinates for a new campus landmark ({mapData.landmarks.length} existing).
+                </p>
 
-            <select
-              value={lmCategory}
-              onChange={(e) => setLmCategory(e.target.value as LandmarkCategory)}
-              className={inputClass}
-            >
-              {LANDMARK_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat.replace(/_/g, " ")}
-                </option>
-              ))}
-            </select>
+                <CampusMap
+                  centerLat={mapData.campus.centerLat}
+                  centerLng={mapData.campus.centerLng}
+                  boundary={mapData.boundary}
+                  landmarks={mapData.landmarks}
+                  droppedPin={droppedPin}
+                  onMapClick={(lat, lng) => setDroppedPin({ lat, lng })}
+                  heightClassName="h-56 lg:h-[400px]"
+                />
+              </div>
 
-            <input
-              type="text"
-              value={lmDesc}
-              onChange={(e) => setLmDesc(e.target.value)}
-              placeholder="Optional pickup notes (e.g. Porter's lodge)"
-              className={inputClass}
-            />
+              <form
+                onSubmit={handleCreateLandmark}
+                className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-white">
+                    <MapPinPlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    Create Landmark
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {droppedPin ? `${droppedPin.lat}, ${droppedPin.lng}` : "No pin dropped"}
+                  </span>
+                </div>
 
-            <button
-              type="submit"
-              disabled={savingLandmark}
-              className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60"
-            >
-              {savingLandmark ? "Saving Landmark..." : "Save Campus Landmark"}
-            </button>
-          </form>
+                {landmarkError ? <ApiErrorAlert error={landmarkError} /> : null}
+
+                <input
+                  type="text"
+                  required
+                  value={lmName}
+                  onChange={(e) => setLmName(e.target.value)}
+                  placeholder="Landmark Name (e.g. Jean Nelson Aka Hall)"
+                  className={inputClass}
+                />
+
+                <select
+                  value={lmCategory}
+                  onChange={(e) => setLmCategory(e.target.value as LandmarkCategory)}
+                  className={inputClass}
+                >
+                  {LANDMARK_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat.replace(/_/g, " ")}
+                    </option>
+                  ))}
+                </select>
+
+                {mapData.zones.length > 0 && (
+                  <select
+                    value={lmZoneId}
+                    onChange={(e) => setLmZoneId(e.target.value)}
+                    className={inputClass}
+                  >
+                    {mapData.zones.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        Zone: {z.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <input
+                  type="text"
+                  value={lmDesc}
+                  onChange={(e) => setLmDesc(e.target.value)}
+                  placeholder="Optional pickup notes (e.g. Porter's lodge)"
+                  className={inputClass}
+                />
+
+                <button
+                  type="submit"
+                  disabled={savingLandmark}
+                  className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60"
+                >
+                  {savingLandmark ? "Saving Landmark..." : "Save Campus Landmark"}
+                </button>
+              </form>
+            </div>
+          )}
         </section>
       )}
 
       {tab === "ledger" && (
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                <Scale className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                Double-Entry Balance Check
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                  ledgerAudit.balanced
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                }`}
-              >
-                <CheckCircle2 className="h-3 w-3" />
-                {ledgerAudit.balanced ? "BALANCED" : "IMBALANCE"}
-              </span>
+        <section className="space-y-4">
+          {ledgerError ? (
+            <ApiErrorAlert error={ledgerError} onRetry={() => void loadLedger()} />
+          ) : !ledgerAudit ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/70">
+              Loading double-entry ledger audit...
             </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl bg-zinc-100 p-3 dark:bg-zinc-950">
-                <p className="text-zinc-500 dark:text-zinc-400">Total Debits</p>
-                <p className="mt-0.5 text-base font-bold text-zinc-900 dark:text-white">
-                  {formatPesewas(ledgerAudit.total_debits_pesewas)}
-                </p>
-              </div>
-              <div className="rounded-xl bg-zinc-100 p-3 dark:bg-zinc-950">
-                <p className="text-zinc-500 dark:text-zinc-400">Total Credits</p>
-                <p className="mt-0.5 text-base font-bold text-emerald-600 dark:text-emerald-400">
-                  {formatPesewas(ledgerAudit.total_credits_pesewas)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 lg:col-span-7">
-            {ledgerAudit.entries.map((entry) => (
-              <div
-                key={entry.id}
-                className="flex items-center justify-between rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-xs shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
-              >
-                <div>
-                  <p className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    {entry.description}
-                  </p>
-                  <p className="font-mono text-[10px] text-zinc-500">
-                    {entry.entry_type} • {entry.account_code}
-                  </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                    <Scale className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    Double-Entry Balance Check
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      ledgerAudit.balanced
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    {ledgerAudit.balanced ? "BALANCED" : "IMBALANCE"}
+                  </span>
                 </div>
-                <span className="font-bold text-zinc-900 dark:text-white">
-                  {formatPesewas(entry.amount_pesewas)}
-                </span>
+
+                <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-xl bg-zinc-100 p-3 dark:bg-zinc-950">
+                    <p className="text-zinc-500 dark:text-zinc-400">Total Debits (SUM DEBIT)</p>
+                    <p className="mt-0.5 text-base font-bold text-zinc-900 dark:text-white">
+                      {formatPesewas(ledgerAudit.totalDebitsPesewas)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-zinc-100 p-3 dark:bg-zinc-950">
+                    <p className="text-zinc-500 dark:text-zinc-400">Total Credits (SUM CREDIT)</p>
+                    <p className="mt-0.5 text-base font-bold text-emerald-600 dark:text-emerald-400">
+                      {formatPesewas(ledgerAudit.totalCreditsPesewas)}
+                    </p>
+                  </div>
+                </div>
               </div>
-            ))}
-          </div>
+
+              <div className="space-y-2 lg:col-span-7">
+                {ledgerAudit.entries.length === 0 ? (
+                  <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/70">
+                    No ledger entries posted yet.
+                  </div>
+                ) : (
+                  ledgerAudit.entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-xs shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
+                    >
+                      <div>
+                        <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                          {entry.description}
+                        </p>
+                        <p className="font-mono text-[10px] text-zinc-500">
+                          {entry.direction} • {entry.accountCode}
+                        </p>
+                      </div>
+                      <span className="font-bold text-zinc-900 dark:text-white">
+                        {formatPesewas(entry.amountPesewas)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
       {tab === "audit" && (
         <section className="space-y-3">
-          {!isSuperAdmin && (
+          {!isSuperAdmin ? (
             <p className="rounded-xl border border-amber-500/30 bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/25 dark:text-amber-200">
-              Showing cached campus logs. Switch to `SUPER_ADMIN` for global audit stream.
+              Global audit logs require <code className="font-mono">SUPER_ADMIN</code> role.
             </p>
-          )}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {auditLogs.map((log) => (
-              <div
-                key={log.id}
-                className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                    <ClipboardList className="h-3.5 w-3.5" />
-                    {log.action}
-                  </span>
-                  <span className="text-[10px] text-zinc-500">{log.actor_role}</span>
+          ) : auditError ? (
+            <ApiErrorAlert error={auditError} onRetry={() => void loadAuditLogs()} />
+          ) : auditLogs.length === 0 ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/70">
+              No admin audit logs recorded yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                      <ClipboardList className="h-3.5 w-3.5" />
+                      {log.action}
+                    </span>
+                    <span className="text-[10px] text-zinc-500">{log.actorRole}</span>
+                  </div>
+                  {log.metadataJson && (
+                    <p className="mt-1 font-mono text-[11px] text-zinc-700 dark:text-zinc-200">
+                      {log.metadataJson}
+                    </p>
+                  )}
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    {log.actorUserId} • {log.targetEntityType} ({log.targetEntityId || "—"})
+                  </p>
                 </div>
-                <p className="mt-1 text-zinc-700 dark:text-zinc-200">{log.details}</p>
-                <p className="mt-1 text-[10px] text-zinc-500">
-                  {log.actor_email || log.actor_id} • {log.target_type} ({log.target_id})
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "campuses" && isSuperAdmin && (
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <form
+            onSubmit={handleCreateCampus}
+            className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
+          >
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
+              <Building2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Create University Campus
+            </h2>
+            {campusCreateError ? <ApiErrorAlert error={campusCreateError} /> : null}
+            <input
+              type="text"
+              required
+              value={campusName}
+              onChange={(e) => setCampusName(e.target.value)}
+              placeholder="Campus Name (e.g. University of Ghana, Legon)"
+              className={inputClass}
+            />
+            <input
+              type="text"
+              required
+              value={campusCode}
+              onChange={(e) => setCampusCode(e.target.value)}
+              placeholder="Code (e.g. UG_LEGON)"
+              className={inputClass}
+            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <input
+                type="number"
+                step="0.000001"
+                required
+                value={campusLat}
+                onChange={(e) => setCampusLat(e.target.value)}
+                placeholder="Center Lat"
+                className={inputClass}
+              />
+              <input
+                type="number"
+                step="0.000001"
+                required
+                value={campusLng}
+                onChange={(e) => setCampusLng(e.target.value)}
+                placeholder="Center Lng"
+                className={inputClass}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingCampus}
+              className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {savingCampus ? "Creating Campus..." : "Create Campus"}
+            </button>
+          </form>
+
+          <form
+            onSubmit={handleAppointAdmin}
+            className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
+          >
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
+              <UserPlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Appoint Campus Admin
+            </h2>
+            <input
+              type="text"
+              required
+              value={appointUserId}
+              onChange={(e) => setAppointUserId(e.target.value)}
+              placeholder="User UUID"
+              className={inputClass}
+            />
+            <select
+              required
+              value={appointCampusId}
+              onChange={(e) => setAppointCampusId(e.target.value)}
+              className={inputClass}
+            >
+              {campuses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={appointing || campuses.length === 0}
+              className="w-full rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-800 hover:bg-emerald-500/25 disabled:opacity-60 dark:text-emerald-300"
+            >
+              {appointing ? "Appointing..." : "Grant CAMPUS_ADMIN"}
+            </button>
+          </form>
         </section>
       )}
 

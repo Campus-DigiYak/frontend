@@ -33,9 +33,9 @@ export function PwaInstallBanner() {
   return (
     <div className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-white/95 px-4 py-3 shadow-xl backdrop-blur md:bottom-4 md:left-auto md:right-4 dark:bg-zinc-900/95">
       <div className="min-w-0">
-        <p className="text-xs font-bold text-zinc-900 dark:text-white">Install Digiyak PWA</p>
+        <p className="text-xs font-bold text-zinc-900 dark:text-white">Install DigiYak</p>
         <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
-          Add to home screen for faster campus orders &amp; tracking.
+          Add to your home screen for faster DigiYak access.
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">

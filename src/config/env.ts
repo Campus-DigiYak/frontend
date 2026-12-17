@@ -3,13 +3,17 @@ const PLACEHOLDER_PREFIXES = [
   "pk_test_INSERT_",
   "sk_test_INSERT_",
   "whsec_INSERT_",
+  "replace_me",
+  "CHANGE_ME",
+  "change-me",
 ];
 
 function isConfiguredValue(value: string | undefined): boolean {
   if (!value) return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
-  return !PLACEHOLDER_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+  const normalized = trimmed.toLowerCase();
+  return !PLACEHOLDER_PREFIXES.some((marker) => normalized.includes(marker.toLowerCase()));
 }
 
 export const publicEnv = {

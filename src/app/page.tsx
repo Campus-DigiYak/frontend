@@ -10,7 +10,6 @@ import {
   PackagePlus,
   Search,
   ShieldCheck,
-  Sparkles,
   User,
   Wallet,
 } from "lucide-react";
@@ -19,89 +18,122 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function HomePage() {
   const router = useRouter();
-  const { user, isAuthenticated, activeRole, demoMode, enableDemoMode } = useAuth();
+  const { user, isAuthenticated, activeRole } = useAuth();
   const [trackingInput, setTrackingInput] = useState("");
 
   function handleTrackSubmit(e: FormEvent) {
     e.preventDefault();
-    const code = trackingInput.trim().toUpperCase() || "DYK-4829";
+    const code = trackingInput.trim().toUpperCase();
+    if (!code) return;
     router.push(`/track/${encodeURIComponent(code)}`);
   }
 
   return (
-    <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-md px-4 pb-28 pt-6 md:max-w-5xl md:px-6 md:pb-12 md:pt-10">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Left Column: Hero, Demo Banner, Primary CTA & Quick Track */}
-        <div className="space-y-5 lg:col-span-7">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-              <MapPin className="h-3 w-3" />
-              {user?.campus_name || "UG Legon Campus"}
-            </span>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-zinc-900 sm:text-3xl dark:text-white">
-              Campus walking delivery, built for speed.
-            </h1>
-            <p className="mt-1 text-xs text-zinc-600 sm:text-sm dark:text-zinc-400">
-              Student-powered walking delivery • MoMo Escrow • 4-digit PIN handoff
-            </p>
+    <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-md px-4 pb-28 pt-5 md:max-w-6xl md:px-6 md:pb-12 md:pt-8">
+      <section className="relative isolate overflow-hidden rounded-[2rem] bg-zinc-950 px-6 py-10 text-white shadow-2xl shadow-emerald-950/20 sm:px-10 sm:py-14">
+        <div className="absolute -right-20 -top-24 -z-10 h-72 w-72 rounded-full bg-emerald-500/20 blur-3xl" />
+        <div className="absolute -bottom-32 left-1/3 -z-10 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl" />
+        <div className="max-w-3xl">
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+            <MapPin className="h-3.5 w-3.5" />
+            MADE FOR GHANA
+          </span>
+          <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight sm:text-6xl">
+            Good things get there with <span className="text-emerald-400">DigiYak.</span>
+          </h1>
+          <p className="mt-5 max-w-2xl text-sm leading-6 text-zinc-300 sm:text-base sm:leading-7">
+            A local delivery platform connecting people, neighbourhood businesses and independent
+            runners. Built for Ghana, with service opening area by area.
+          </p>
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+            <Link
+              href={isAuthenticated ? "/deliveries/new" : "/register"}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-bold text-zinc-950 transition hover:bg-emerald-300"
+            >
+              {isAuthenticated ? "Send a delivery" : "Get started"}
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              href={isAuthenticated ? "/runner" : "/login"}
+              className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
+            >
+              {isAuthenticated ? "Runner opportunities" : "Sign in"}
+            </Link>
           </div>
+          {isAuthenticated && (
+            <p className="mt-5 text-xs text-zinc-400">
+              Welcome back, <span className="font-semibold text-zinc-200">{user?.fullName}</span>
+              {" · "}{activeRole.replace(/_/g, " ")}
+            </p>
+          )}
+        </div>
+        <div className="mt-10 grid grid-cols-2 gap-2 border-t border-white/10 pt-5 text-xs text-zinc-300 sm:flex sm:gap-6">
+          <span className="inline-flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-emerald-400" />PIN-verified handoffs</span>
+          <span className="inline-flex items-center gap-2"><Wallet className="h-4 w-4 text-emerald-400" />GHS-first pricing</span>
+          <span className="inline-flex items-center gap-2"><Bike className="h-4 w-4 text-emerald-400" />Local runner network</span>
+        </div>
+      </section>
 
+      <section className="mt-8 grid gap-3 sm:grid-cols-3">
+        <article className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+          <PackagePlus className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <h2 className="mt-3 text-sm font-bold text-zinc-900 dark:text-white">Send something</h2>
+          <p className="mt-1 text-xs leading-5 text-zinc-600 dark:text-zinc-400">
+            Create a delivery request and follow its progress from pickup to handoff.
+          </p>
+          <Link href="/deliveries/new" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            Start a delivery <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </article>
+        <article className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+          <Bike className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <h2 className="mt-3 text-sm font-bold text-zinc-900 dark:text-white">Earn as a runner</h2>
+          <p className="mt-1 text-xs leading-5 text-zinc-600 dark:text-zinc-400">
+            Join the delivery network and see available work in your service area.
+          </p>
+          <Link href="/register" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            Join DigiYak <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </article>
+        <article className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+          <MapPin className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <h2 className="mt-3 text-sm font-bold text-zinc-900 dark:text-white">Growing across Ghana</h2>
+          <p className="mt-1 text-xs leading-5 text-zinc-600 dark:text-zinc-400">
+            Coverage is enabled area by area. Your account and booking flow show the locations currently configured.
+          </p>
+        </article>
+      </section>
+
+      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <section className="space-y-4 lg:col-span-7">
           {!isAuthenticated && (
             <div className="rounded-2xl border border-emerald-500/30 bg-emerald-50 p-4 dark:bg-emerald-950/25">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
-                    Try Digiyak instantly
+                    Your next delivery starts here
                   </p>
                   <p className="mt-0.5 text-xs text-zinc-700 dark:text-zinc-300">
-                    Launch offline Demo Mode or sign in with your campus account.
+                    Create an account to send, receive or run deliveries.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void enableDemoMode("CUSTOMER")}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Demo Mode
-                </button>
+                <div className="flex shrink-0 gap-2">
+                  <Link href="/login" className="inline-flex items-center justify-center rounded-xl border border-emerald-500/40 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:bg-zinc-950 dark:text-emerald-300">
+                    Sign in
+                  </Link>
+                  <Link href="/register" className="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">
+                    Create account
+                  </Link>
+                </div>
               </div>
             </div>
           )}
-
-          {demoMode && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:bg-amber-950/25 dark:text-amber-200">
-              Demo Mode active ({user?.full_name} • {activeRole.replace(/_/g, " ")})
-            </div>
-          )}
-
-          <Link
-            href="/deliveries/new"
-            className="flex items-center justify-between rounded-2xl bg-emerald-500 p-5 text-zinc-950 shadow-lg shadow-emerald-500/15 transition hover:bg-emerald-400"
-          >
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider opacity-80">
-                Student P2P &amp; Vendors
-              </p>
-              <p className="mt-0.5 text-lg font-bold sm:text-xl">Send a Campus Delivery</p>
-              <p className="mt-0.5 text-xs font-medium opacity-85">
-                Pick hostel or food court on map • Instant GHS quote
-              </p>
-            </div>
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-950/15">
-              <PackagePlus className="h-6 w-6" />
-            </div>
-          </Link>
-
           <form
             onSubmit={handleTrackSubmit}
             className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70"
           >
-            <label
-              htmlFor="home-track"
-              className="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-            >
-              Track a Delivery
+            <label htmlFor="home-track" className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              Track a delivery
             </label>
             <div className="mt-2 flex gap-2">
               <div className="relative flex-1">
@@ -109,25 +141,21 @@ export default function HomePage() {
                 <input
                   id="home-track"
                   type="text"
+                  required
                   value={trackingInput}
                   onChange={(e) => setTrackingInput(e.target.value)}
-                  placeholder="e.g. DYK-4829"
+                  placeholder="Enter your tracking code"
                   className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                 />
               </div>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-900 hover:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              >
-                Track
-                <ArrowRight className="h-3.5 w-3.5" />
+              <button type="submit" className="inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-900 hover:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
+                Track <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </form>
-        </div>
+        </section>
 
-        {/* Right Column: Role Shortcuts */}
-        <section className="grid grid-cols-2 gap-3 lg:col-span-5 lg:pt-2">
+        <section aria-label="DigiYak services" className="grid grid-cols-2 gap-3 lg:col-span-5">
           <Link
             href="/runner"
             className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm transition hover:border-emerald-500/50 dark:border-zinc-800 dark:bg-zinc-900/70"
@@ -137,7 +165,7 @@ export default function HomePage() {
               Runner Console
             </p>
             <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
-              Open gigs &amp; 85% payouts
+              Runner opportunities
             </p>
           </Link>
 
@@ -176,7 +204,7 @@ export default function HomePage() {
               Admin Portal
             </p>
             <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
-              Landmarks &amp; ledger audit
+              Service locations &amp; operations
             </p>
           </Link>
         </section>

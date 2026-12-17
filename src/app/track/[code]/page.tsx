@@ -14,9 +14,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { CampusMap } from "@/components/map/CampusMap";
+import { ApiErrorAlert } from "@/components/ui/ApiErrorAlert";
 import { MobileBottomNav } from "@/components/ui/MobileBottomNav";
+import { useAuth } from "@/context/AuthContext";
 import { apiClient, emitToast } from "@/lib/api-client";
-import { DEMO_DELIVERY, DEMO_MAP_DATA } from "@/lib/demo-data";
 import { formatPesewas } from "@/lib/money";
 import { useSse } from "@/lib/use-sse";
 import type {
@@ -24,6 +25,8 @@ import type {
   DeliveryOrder,
   DeliverySseEvent,
   DeliveryStatus,
+  Landmark,
+  PublicTrackingResponse,
 } from "@/types/digiyak";
 
 const TRACKING_STEPS: { status: DeliveryStatus; label: string }[] = [
@@ -43,54 +46,69 @@ function getStepIndex(status: DeliveryStatus): number {
 
 export default function TrackDeliveryPage() {
   const params = useParams<{ code: string }>();
-  const trackingCode = (params?.code || "DYK-4829").toUpperCase();
+  const { isAuthenticated } = useAuth();
+  const trackingCode = (params?.code || "").toUpperCase();
 
-  const [order, setOrder] = useState<DeliveryOrder>({
-    ...DEMO_DELIVERY,
-    tracking_code: trackingCode,
-  });
-  const [mapData, setMapData] = useState<CampusMapData>(DEMO_MAP_DATA);
-  const [runnerPos, setRunnerPos] = useState<{ lat: number; lng: number } | null>(
-    DEMO_DELIVERY.runner_lat && DEMO_DELIVERY.runner_lng
-      ? { lat: DEMO_DELIVERY.runner_lat, lng: DEMO_DELIVERY.runner_lng }
-      : null
-  );
-  const [payLink, setPayLink] = useState<string | null>(null);
+  const [tracking, setTracking] = useState<PublicTrackingResponse | null>(null);
+  const [ownerOrder, setOwnerOrder] = useState<DeliveryOrder | null>(null);
+  const [mapData, setMapData] = useState<CampusMapData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [runnerPos, setRunnerPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [payLinkPath, setPayLinkPath] = useState<string | null>(null);
 
   const fetchOrder = useCallback(async () => {
+    if (!trackingCode) return;
+    setError(null);
     try {
       const data = await apiClient.getDeliveryByTrackingCode(trackingCode);
-      setOrder(data);
-      if (data.runner_lat && data.runner_lng) {
-        setRunnerPos({ lat: data.runner_lat, lng: data.runner_lng });
+      setTracking(data);
+      if (typeof data.runnerLat === "number" && typeof data.runnerLng === "number") {
+        setRunnerPos({ lat: data.runnerLat, lng: data.runnerLng });
       }
-      const campusMap = await apiClient.getCampusMapData(data.campus_id);
-      setMapData(campusMap);
-    } catch {
-      // keep demo/last known order
+
+      if (isAuthenticated) {
+        try {
+          const mine = await apiClient.getMyDeliveries();
+          const matched = mine.find((o) => o.trackingCode === trackingCode);
+          if (matched) {
+            setOwnerOrder(matched);
+            if (matched.paymentLink?.sharePath) {
+              setPayLinkPath(matched.paymentLink.sharePath);
+            }
+            const campusMap = await apiClient.getCampusMapData(matched.campusId).catch(() => null);
+            if (campusMap) setMapData(campusMap);
+          }
+        } catch {
+          // owner details optional if unauthenticated or not owner
+        }
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
     }
-  }, [trackingCode]);
+  }, [trackingCode, isAuthenticated]);
 
   useEffect(() => {
-    apiClient
-      .getDeliveryByTrackingCode(trackingCode)
-      .then((data) => {
-        setOrder(data);
-        if (data.runner_lat && data.runner_lng) {
-          setRunnerPos({ lat: data.runner_lat, lng: data.runner_lng });
-        }
-        return apiClient.getCampusMapData(data.campus_id);
-      })
-      .then(setMapData)
-      .catch(() => {});
-  }, [trackingCode]);
+    const timer = window.setTimeout(() => {
+      void fetchOrder();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchOrder]);
 
-  const { connected, usingPolling } = useSse<DeliverySseEvent>({
+  const activeStatus = tracking?.status;
+
+  const { streamStatus } = useSse<DeliverySseEvent>({
     path: `/api/v1/stream/deliveries/${encodeURIComponent(trackingCode)}`,
-    enabled: order.status !== "DELIVERED" && order.status !== "CANCELLED",
+    enabled:
+      Boolean(tracking) &&
+      activeStatus !== "DELIVERED" &&
+      activeStatus !== "CANCELLED" &&
+      activeStatus !== "REFUNDED",
     onEvent: (evt) => {
       if (evt.status) {
-        setOrder((prev) => ({ ...prev, status: evt.status! }));
+        setTracking((prev) => (prev ? { ...prev, status: evt.status! } : prev));
       }
       if (typeof evt.lat === "number" && typeof evt.lng === "number") {
         setRunnerPos({ lat: evt.lat, lng: evt.lng });
@@ -103,31 +121,93 @@ export default function TrackDeliveryPage() {
   });
 
   async function handleShareWhatsApp() {
+    if (!tracking) return;
     let urlToShare =
       typeof window !== "undefined"
         ? `${window.location.origin}/track/${encodeURIComponent(trackingCode)}`
         : `/track/${trackingCode}`;
 
-    if (order.status === "AWAITING_PAYMENT" && !payLink) {
+    if (tracking.status === "AWAITING_PAYMENT" && ownerOrder && !payLinkPath) {
       try {
-        const res = await apiClient.createPaymentLink(order.id);
-        setPayLink(res.pay_url);
+        const res = await apiClient.createPaymentLink(ownerOrder.id);
+        setPayLinkPath(res.sharePath);
         if (typeof window !== "undefined") {
-          urlToShare = `${window.location.origin}${res.pay_url}`;
+          urlToShare = `${window.location.origin}${res.sharePath}`;
         }
       } catch {
         // fallback to tracking url
       }
-    } else if (payLink && typeof window !== "undefined") {
-      urlToShare = `${window.location.origin}${payLink}`;
+    } else if (payLinkPath && typeof window !== "undefined") {
+      urlToShare = `${window.location.origin}${payLinkPath}`;
     }
 
-    const message = `Track my Digiyak delivery (${trackingCode}): ${order.pickup_landmark.name} → ${order.dropoff_landmark.name}. ${urlToShare}`;
+    const message = `Track my Digiyak delivery (${trackingCode}): ${tracking.pickupLabel} → ${tracking.dropoffLabel}. ${urlToShare}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
     emitToast({ level: "info", message: "Opening WhatsApp share..." });
   }
 
-  const activeStepIdx = getStepIndex(order.status);
+  if (loading) {
+    return (
+      <main className="mx-auto flex min-h-[calc(100dvh-57px)] max-w-md items-center justify-center p-6">
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          Loading live tracking for {trackingCode}...
+        </p>
+      </main>
+    );
+  }
+
+  if (error || !tracking) {
+    return (
+      <main className="mx-auto flex min-h-[calc(100dvh-57px)] max-w-md flex-col justify-center gap-4 px-5 pb-24">
+        <ApiErrorAlert error={error} onRetry={() => void fetchOrder()} />
+        <Link
+          href="/"
+          className="text-center text-xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+        >
+          Back to Home
+        </Link>
+        <MobileBottomNav />
+      </main>
+    );
+  }
+
+  const activeStepIdx = getStepIndex(tracking.status);
+
+  const syntheticPickupLandmark: Landmark = {
+    id: "pickup",
+    campusId: ownerOrder?.campusId || "",
+    name: tracking.pickupLabel,
+    category: "LANDMARK",
+    lat: tracking.pickupLat,
+    lng: tracking.pickupLng,
+  };
+  const syntheticDropoffLandmark: Landmark = {
+    id: "dropoff",
+    campusId: ownerOrder?.campusId || "",
+    name: tracking.dropoffLabel,
+    category: "LANDMARK",
+    lat: tracking.dropoffLat,
+    lng: tracking.dropoffLng,
+  };
+
+  const mapLandmarks =
+    mapData && mapData.landmarks.length > 0
+      ? mapData.landmarks
+      : [syntheticPickupLandmark, syntheticDropoffLandmark];
+
+  const streamLabel =
+    streamStatus === "connected"
+      ? "Connected Live"
+      : streamStatus === "reconnecting"
+        ? "Reconnecting"
+        : "Backend Disconnected";
+
+  const streamBadgeClass =
+    streamStatus === "connected"
+      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+      : streamStatus === "reconnecting"
+        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+        : "bg-rose-500/15 text-rose-700 dark:text-rose-300";
 
   return (
     <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-md space-y-4 px-4 pb-28 pt-5 md:max-w-6xl md:px-6 md:pb-12 md:pt-8">
@@ -135,24 +215,18 @@ export default function TrackDeliveryPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="font-mono text-xl font-bold text-zinc-900 sm:text-2xl dark:text-white">
-              {order.tracking_code}
+              {tracking.trackingCode}
             </h1>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                connected
-                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                  : usingPolling
-                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                    : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-              }`}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${streamBadgeClass}`}
             >
               <Radio className="h-3 w-3" />
-              {connected ? "LIVE SSE" : usingPolling ? "POLLING" : "DEMO / SYNC"}
+              {streamLabel}
             </span>
           </div>
           <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
-            {order.pickup_landmark.name} → {order.dropoff_landmark.name} •{" "}
-            {formatPesewas(order.delivery_fee_pesewas)}
+            {tracking.pickupLabel} → {tracking.dropoffLabel} •{" "}
+            {formatPesewas(tracking.deliveryFeePesewas)}
           </p>
         </div>
 
@@ -169,12 +243,12 @@ export default function TrackDeliveryPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         <div className="lg:col-span-7">
           <CampusMap
-            centerLat={order.pickup_landmark.lat || mapData.campus.center_lat}
-            centerLng={order.pickup_landmark.lng || mapData.campus.center_lng}
-            boundary={mapData.boundary}
-            landmarks={mapData.landmarks}
-            pickupLandmarkId={order.pickup_landmark.id}
-            dropoffLandmarkId={order.dropoff_landmark.id}
+            centerLat={tracking.pickupLat || mapData?.campus.centerLat || 5.6506}
+            centerLng={tracking.pickupLng || mapData?.campus.centerLng || -0.1869}
+            boundary={mapData?.boundary}
+            landmarks={mapLandmarks}
+            pickupLandmarkId={mapData ? undefined : "pickup"}
+            dropoffLandmarkId={mapData ? undefined : "dropoff"}
             runnerPosition={runnerPos}
             heightClassName="h-56 lg:h-[440px]"
           />
@@ -188,7 +262,7 @@ export default function TrackDeliveryPage() {
                 Delivery Progress
               </h2>
               <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                {order.status.replace(/_/g, " ")}
+                {tracking.status.replace(/_/g, " ")}
               </span>
             </div>
 
@@ -224,7 +298,7 @@ export default function TrackDeliveryPage() {
             </ol>
           </section>
 
-          {/* Security Code Cards */}
+          {/* Security Code Cards (shown to authenticated owner) */}
           <section className="grid grid-cols-2 gap-3">
             <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/80">
               <div className="flex items-center justify-between">
@@ -232,12 +306,12 @@ export default function TrackDeliveryPage() {
                   <KeyRound className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                   Pickup Code
                 </p>
-                {order.pickup_code && (
+                {ownerOrder?.pickupCode && (
                   <button
                     type="button"
                     aria-label="Copy pickup code"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(order.pickup_code || "");
+                      void navigator.clipboard?.writeText(ownerOrder.pickupCode || "");
                       emitToast({ level: "info", message: "Pickup code copied" });
                     }}
                     className="rounded p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
@@ -247,7 +321,7 @@ export default function TrackDeliveryPage() {
                 )}
               </div>
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.22em] text-amber-600 dark:text-amber-300">
-                {order.pickup_code || "••••"}
+                {ownerOrder?.pickupCode || "••••"}
               </p>
               <p className="mt-1 text-[10px] text-zinc-500">Sender gives to runner</p>
             </div>
@@ -258,12 +332,12 @@ export default function TrackDeliveryPage() {
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   Delivery PIN
                 </p>
-                {order.delivery_pin && (
+                {ownerOrder?.deliveryPin && (
                   <button
                     type="button"
                     aria-label="Copy delivery PIN"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(order.delivery_pin || "");
+                      void navigator.clipboard?.writeText(ownerOrder.deliveryPin || "");
                       emitToast({ level: "info", message: "Delivery PIN copied" });
                     }}
                     className="rounded p-1 text-emerald-700/70 hover:text-emerald-900 dark:text-emerald-300/70 dark:hover:text-emerald-100"
@@ -273,7 +347,7 @@ export default function TrackDeliveryPage() {
                 )}
               </div>
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.22em] text-emerald-700 dark:text-emerald-300">
-                {order.delivery_pin || "••••"}
+                {ownerOrder?.deliveryPin || "••••"}
               </p>
               <p className="mt-1 text-[10px] text-zinc-600 dark:text-zinc-400">
                 Recipient gives at handoff
@@ -281,19 +355,19 @@ export default function TrackDeliveryPage() {
             </div>
           </section>
 
-          {order.runner_name && (
+          {(ownerOrder?.runnerName || tracking.runnerName) && (
             <section className="flex items-center justify-between rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
               <div>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                   Assigned Student Runner
                 </p>
                 <p className="text-sm font-semibold text-zinc-900 dark:text-white">
-                  {order.runner_name}
+                  {ownerOrder?.runnerName || tracking.runnerName}
                 </p>
               </div>
-              {order.runner_phone && (
+              {ownerOrder?.runnerPhone && (
                 <a
-                  href={`tel:+${order.runner_phone}`}
+                  href={`tel:+${ownerOrder.runnerPhone}`}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-emerald-400"
                 >
                   <Phone className="h-3.5 w-3.5" />
@@ -313,9 +387,9 @@ export default function TrackDeliveryPage() {
               Share via WhatsApp
             </button>
 
-            {order.status === "AWAITING_PAYMENT" && (
+            {tracking.status === "AWAITING_PAYMENT" && payLinkPath && (
               <Link
-                href={`/pay/${encodeURIComponent(order.payment_reference || "pay-4829")}`}
+                href={payLinkPath}
                 className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-bold text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
               >
                 Pay Now

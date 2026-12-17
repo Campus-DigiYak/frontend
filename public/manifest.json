@@ -1,7 +1,7 @@
 {
-	"name": "Digiyak — Campus Walking Delivery",
-	"short_name": "Digiyak",
-	"description": "Campus-only walking delivery network for hostels and lecture halls.",
+	"name": "DigiYak Ghana — Local Delivery",
+	"short_name": "DigiYak",
+	"description": "A Ghanaian local delivery platform connecting people, businesses and runners.",
 	"start_url": "/",
 	"display": "standalone",
 	"background_color": "#09090b",

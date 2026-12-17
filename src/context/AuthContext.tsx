@@ -3,13 +3,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   apiClient,
+  ApiError,
   clearTokens,
   emitToast,
   getAccessToken,
-  getDemoRole,
-  isDemoMode,
-  setDemoMode as persistDemoMode,
-  setDemoRole,
+  setTokens,
 } from "@/lib/api-client";
 import type { LoginRequest, RegisterRequest, UserProfile, UserRole } from "@/types/digiyak";
 
@@ -19,11 +17,9 @@ interface AuthContextValue {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  authError: ApiError | null;
   activeRole: UserRole;
-  demoMode: boolean;
   setActiveRole: (role: UserRole) => void;
-  enableDemoMode: (role?: UserRole) => Promise<void>;
-  disableDemoMode: () => void;
   login: (payload: LoginRequest) => Promise<UserProfile | null>;
   register: (payload: RegisterRequest) => Promise<UserProfile | null>;
   logout: () => void;
@@ -35,8 +31,8 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<ApiError | null>(null);
   const [activeRole, setActiveRoleState] = useState<UserRole>("CUSTOMER");
-  const [demoMode, setDemoModeState] = useState<boolean>(false);
 
   const resolveInitialRole = useCallback((profile: UserProfile) => {
     const saved =
@@ -52,9 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = useCallback(async (): Promise<UserProfile | null> => {
     const hasToken = Boolean(getAccessToken());
-    const inDemo = isDemoMode();
-    if (!hasToken && !inDemo) {
+    if (!hasToken) {
       setUser(null);
+      setAuthError(null);
       setIsLoading(false);
       return null;
     }
@@ -62,10 +58,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const profile = await apiClient.getMe(true);
       setUser(profile);
+      setAuthError(null);
       resolveInitialRole(profile);
       return profile;
-    } catch {
-      setUser(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearTokens();
+        setUser(null);
+        setAuthError(null);
+      } else if (err instanceof ApiError) {
+        setAuthError(err);
+      }
       return null;
     } finally {
       setIsLoading(false);
@@ -75,8 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const hasToken = Boolean(getAccessToken());
-    const inDemo = isDemoMode();
-    if (!hasToken && !inDemo) {
+    if (!hasToken) {
       Promise.resolve().then(() => {
         if (active) setIsLoading(false);
       });
@@ -89,12 +91,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .getMe(true)
       .then((profile) => {
         if (!active) return;
-        setDemoModeState(inDemo);
         setUser(profile);
+        setAuthError(null);
         resolveInitialRole(profile);
       })
-      .catch(() => {
-        if (active) setUser(null);
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearTokens();
+          setUser(null);
+        } else if (err instanceof ApiError) {
+          setAuthError(err);
+        }
       })
       .finally(() => {
         if (active) setIsLoading(false);
@@ -107,64 +115,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveRole = useCallback(
     (role: UserRole) => {
+      if (user && !user.roles.includes(role)) {
+        emitToast({
+          level: "warning",
+          message: `Role ${role.replace(/_/g, " ")} is not enabled on your account.`,
+        });
+        return;
+      }
       setActiveRoleState(role);
       if (typeof window !== "undefined") {
         window.localStorage.setItem(ACTIVE_ROLE_KEY, role);
-      }
-      if (isDemoMode()) {
-        setDemoRole(role);
-      }
-      if (user && !user.roles.includes(role)) {
-        emitToast({
-          level: "info",
-          message: `Switched view to ${role.replace(/_/g, " ")}`,
-        });
       }
     },
     [user]
   );
 
-  const enableDemoMode = useCallback(
-    async (role: UserRole = getDemoRole()) => {
-      persistDemoMode(true);
-      setDemoModeState(true);
-      setDemoRole(role);
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(ACTIVE_ROLE_KEY, role);
-      }
-      setActiveRoleState(role);
-      const profile = await apiClient.getMe(true);
-      setUser(profile);
-      emitToast({
-        level: "info",
-        title: "Demo Mode Active",
-        message: `Signed in as ${profile.full_name} (${role.replace(/_/g, " ")})`,
-      });
-    },
-    []
-  );
-
-  const disableDemoMode = useCallback(() => {
-    persistDemoMode(false);
-    setDemoModeState(false);
-    clearTokens();
-    setUser(null);
-  }, []);
-
   const login = useCallback(
     async (payload: LoginRequest): Promise<UserProfile | null> => {
       setIsLoading(true);
+      setAuthError(null);
       try {
         const tokens = await apiClient.login(payload);
-        if (typeof window !== "undefined") {
-          window.localStorage.setItem("digiyak_access_token", tokens.access_token);
-          window.localStorage.setItem("digiyak_refresh_token", tokens.refresh_token);
-        }
-        setDemoModeState(isDemoMode());
-        const profile = await apiClient.getMe(true);
+        setTokens(tokens);
+        const profile = tokens.user || (await apiClient.getMe(true));
         setUser(profile);
         resolveInitialRole(profile);
-        emitToast({ level: "success", message: `Welcome back, ${profile.full_name}` });
+        emitToast({ level: "success", message: `Welcome back, ${profile.fullName}` });
         return profile;
       } finally {
         setIsLoading(false);
@@ -176,31 +152,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = useCallback(
     async (payload: RegisterRequest): Promise<UserProfile | null> => {
       setIsLoading(true);
+      setAuthError(null);
       try {
         const tokens = await apiClient.register(payload);
-        if (typeof window !== "undefined") {
-          window.localStorage.setItem("digiyak_access_token", tokens.access_token);
-          window.localStorage.setItem("digiyak_refresh_token", tokens.refresh_token);
-          window.localStorage.setItem(ACTIVE_ROLE_KEY, payload.role);
-        }
-        setDemoModeState(isDemoMode());
-        setActiveRoleState(payload.role);
-        const profile = await apiClient.getMe(true);
+        setTokens(tokens);
+        const profile = tokens.user || (await apiClient.getMe(true));
         setUser(profile);
-        emitToast({ level: "success", message: "Account created! Welcome to Digiyak." });
+        resolveInitialRole(profile);
+        emitToast({ level: "success", message: "Account created! Welcome to DigiYak Ghana." });
         return profile;
       } finally {
         setIsLoading(false);
       }
     },
-    []
+    [resolveInitialRole]
   );
 
   const logout = useCallback(() => {
+    void apiClient.logout().catch(() => {});
     clearTokens();
-    persistDemoMode(false);
-    setDemoModeState(false);
     setUser(null);
+    setAuthError(null);
+    setActiveRoleState("CUSTOMER");
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(ACTIVE_ROLE_KEY);
     }
@@ -212,29 +185,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       isAuthenticated: Boolean(user),
       isLoading,
+      authError,
       activeRole,
-      demoMode,
       setActiveRole,
-      enableDemoMode,
-      disableDemoMode,
       login,
       register,
       logout,
       refreshProfile,
     }),
-    [
-      user,
-      isLoading,
-      activeRole,
-      demoMode,
-      setActiveRole,
-      enableDemoMode,
-      disableDemoMode,
-      login,
-      register,
-      logout,
-      refreshProfile,
-    ]
+    [user, isLoading, authError, activeRole, setActiveRole, login, register, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

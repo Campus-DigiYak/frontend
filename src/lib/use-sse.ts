@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { API_BASE_URL, getAccessToken, isDemoMode } from "@/lib/api-client";
+import { API_BASE_URL, getAccessToken } from "@/lib/api-client";
+
+export type SseConnectionState = "connected" | "reconnecting" | "disconnected";
 
 interface UseSseOptions<T> {
   path: string;
@@ -20,6 +22,8 @@ export function useSse<T>({
 }: UseSseOptions<T>) {
   const [connected, setConnected] = useState(false);
   const [usingPolling, setUsingPolling] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<SseConnectionState>("disconnected");
+  const [streamError, setStreamError] = useState<string | null>(null);
   const onEventRef = useRef(onEvent);
   const onPollRef = useRef(onFallbackPoll);
 
@@ -29,7 +33,7 @@ export function useSse<T>({
   }, [onEvent, onFallbackPoll]);
 
   useEffect(() => {
-    if (!enabled || isDemoMode()) {
+    if (!enabled) {
       return;
     }
 
@@ -71,11 +75,13 @@ export function useSse<T>({
         });
 
         if (!response.ok || !response.body) {
-          throw new Error(`SSE HTTP ${response.status}`);
+          throw new Error(`SSE HTTP ${response.status} (${path})`);
         }
 
         retryAttempt = 0;
         setConnected(true);
+        setStreamStatus("connected");
+        setStreamError(null);
         stopPolling();
 
         const reader = response.body.getReader();
@@ -105,9 +111,20 @@ export function useSse<T>({
             }
           }
         }
-      } catch {
+
         if (!cancelled) {
           setConnected(false);
+          setStreamStatus("reconnecting");
+          startPolling();
+          reconnectTimer = window.setTimeout(() => {
+            void connectStream();
+          }, 2000);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setConnected(false);
+          setStreamStatus(retryAttempt === 0 ? "reconnecting" : "disconnected");
+          setStreamError(err instanceof Error ? err.message : "SSE stream disconnected");
           startPolling();
           const backoffMs = Math.min(30000, 1000 * 2 ** retryAttempt);
           retryAttempt += 1;
@@ -128,9 +145,10 @@ export function useSse<T>({
     };
   }, [path, enabled, pollIntervalMs]);
 
-  const active = enabled && !isDemoMode();
   return {
-    connected: active ? connected : false,
-    usingPolling: active ? usingPolling : false,
+    connected: enabled ? connected : false,
+    usingPolling: enabled ? usingPolling : false,
+    streamStatus: enabled ? streamStatus : ("disconnected" as SseConnectionState),
+    streamError: enabled ? streamError : null,
   };
 }

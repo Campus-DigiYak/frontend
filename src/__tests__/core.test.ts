@@ -8,7 +8,11 @@ import {
   isValidGhanaPhone,
   toGhanaMsisdn,
 } from "../lib/money.ts";
-import { parseProblemDetailPayload } from "../lib/problem-details.ts";
+import {
+  ApiError,
+  createNetworkApiError,
+  parseProblemDetailPayload,
+} from "../lib/problem-details.ts";
 import {
   isGoogleAuthConfigured,
   isPaystackConfigured,
@@ -37,7 +41,7 @@ test("toGhanaMsisdn and isValidGhanaPhone normalize 024, +233, and 233 formats",
   assert.equal(isValidGhanaPhone("12345"), false);
 });
 
-test("Anti-ghosting guard blocks postpaid when no_show_count >= 2 or allow_postpaid is false", () => {
+test("Anti-ghosting guard blocks postpaid when noShowCount >= 2 or allowPostpaid is false", () => {
   assert.equal(isPostpaidAllowed(0, true), true);
   assert.equal(isPostpaidAllowed(1, true), true);
   assert.equal(isPostpaidAllowed(2, true), false);
@@ -51,16 +55,42 @@ test("Runner cash-run guard enforces -GHS 10.00 (-1000 pesewas) limit", () => {
   assert.equal(isCashRunAllowed(0, true, 1000), false);
 });
 
-test("parseProblemDetailPayload parses RFC 7807 errors and 409 Conflict cleanly", () => {
-  const err = parseProblemDetailPayload(409, {
-    type: "https://digiyak.gh/errors/assignment-conflict",
-    title: "Assignment Already Claimed",
-    status: 409,
-    detail: "Too late! Another runner just claimed this run.",
-  });
+test("parseProblemDetailPayload parses RFC 7807 ProblemDetail with errorCode, fields, and endpoint", () => {
+  const err = parseProblemDetailPayload(
+    409,
+    {
+      type: "https://digiyak.app/errors/assignment_conflict",
+      title: "Assignment Already Claimed",
+      status: 409,
+      detail: "Too late! Another runner just claimed this run.",
+      errorCode: "ASSIGNMENT_CONFLICT",
+      fields: { assignmentId: "Already claimed" },
+    },
+    "Conflict",
+    "POST /api/v1/dispatch/assignments/123/claim"
+  );
+  assert.ok(err instanceof ApiError);
   assert.equal(err.status, 409);
   assert.equal(err.title, "Assignment Already Claimed");
   assert.equal(err.detail, "Too late! Another runner just claimed this run.");
+  assert.equal(err.errorCode, "ASSIGNMENT_CONFLICT");
+  assert.equal(err.endpoint, "POST /api/v1/dispatch/assignments/123/claim");
+  assert.equal(err.isNetworkError, false);
+  assert.deepEqual(err.fields, { assignmentId: "Already claimed" });
+});
+
+test("createNetworkApiError captures offline connection failure diagnostics", () => {
+  const err = createNetworkApiError(
+    "POST /api/v1/deliveries",
+    new TypeError("Failed to fetch")
+  );
+  assert.ok(err instanceof ApiError);
+  assert.equal(err.status, 0);
+  assert.equal(err.isNetworkError, true);
+  assert.equal(err.endpoint, "POST /api/v1/deliveries");
+  assert.equal(err.title, "Connection Refused");
+  assert.equal(err.errorCode, "NETWORK_UNREACHABLE");
+  assert.match(err.detail, /Failed to fetch/);
 });
 
 test("env placeholder flags return false for INSERT_ placeholders", () => {
@@ -71,4 +101,7 @@ test("env placeholder flags return false for INSERT_ placeholders", () => {
   assert.equal(isGoogleAuthConfigured(), false);
   assert.equal(isPaystackConfigured(), false);
   assert.equal(isStripeConfigured(), false);
+
+  process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY = "pk_test_replace_me";
+  assert.equal(isPaystackConfigured(), false);
 });

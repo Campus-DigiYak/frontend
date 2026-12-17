@@ -21,7 +21,15 @@ export type PaymentMethod =
   | "PHYSICAL_CASH"
   | "VENDOR_WALLET";
 
-export type DeliverySource = "STUDENT_P2P" | "VENDOR_PARTNER";
+export type PaymentTiming = "PREPAID" | "PAY_AT_PICKUP" | "PAY_ON_DELIVERY";
+
+export type CashCollectionStatus =
+  | "NOT_APPLICABLE"
+  | "PENDING_COLLECTION"
+  | "COLLECTED_BY_RUNNER"
+  | "DISPUTED";
+
+export type DeliverySource = "STUDENT_P2P" | "VENDOR_WALLET" | "VENDOR_PAY_LINK";
 
 export type PackageCategory =
   | "PREPAID_FOOD"
@@ -39,7 +47,10 @@ export type DeliveryStatus =
   | "IN_TRANSIT"
   | "AWAITING_HANDOFF_PAYMENT"
   | "DELIVERED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "REFUNDED";
+
+export type PayLinkStatus = "ACTIVE" | "PAID" | "EXPIRED" | "CANCELLED";
 
 export interface ProblemDetails {
   type?: string;
@@ -47,80 +58,114 @@ export interface ProblemDetails {
   status: number;
   detail?: string;
   instance?: string;
+  errorCode?: string;
+  fields?: Record<string, string>;
   errors?: Record<string, string[] | string>;
+  timestamp?: string;
+}
+
+export interface PageResponse<T> {
+  content: T[];
+  totalElements: number;
+  totalPages: number;
+  number: number;
+  size: number;
 }
 
 export interface AuthTokens {
-  access_token: string;
-  refresh_token: string;
-  token_type?: string;
-  expires_in?: number;
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds?: number;
+  user?: UserProfile;
 }
 
 export interface LoginRequest {
-  email_or_phone: string;
+  identifier: string;
   password: string;
 }
 
 export interface RegisterRequest {
-  full_name: string;
+  campusId: string;
   email: string;
   phone: string;
-  student_id: string;
-  campus_id: string;
-  role: UserRole;
   password: string;
+  fullName: string;
+  studentIdNumber?: string;
+  momoProvider?: MomoProvider;
+  momoNumber?: string;
 }
 
 export interface UserProfile {
   id: string;
-  full_name: string;
+  campusId: string | null;
+  campusName?: string;
   email: string;
   phone: string;
-  student_id?: string;
-  campus_id: string;
-  campus_name?: string;
+  fullName: string;
+  studentIdNumber?: string | null;
+  businessName?: string | null;
+  momoProvider?: MomoProvider | null;
+  momoNumber?: string | null;
+  noShowCount: number;
+  allowPostpaid: boolean;
+  verified?: boolean;
+  active?: boolean;
+  cashRunsSuspended?: boolean;
+  cashFloatPesewas?: number;
+  cashCreditLimitPesewas?: number;
   roles: UserRole[];
-  momo_provider?: MomoProvider | null;
-  momo_number?: string | null;
-  no_show_count: number;
-  allow_postpaid: boolean;
-  cash_runs_suspended?: boolean;
-  cash_float_pesewas?: number;
-  cash_credit_limit_pesewas?: number;
-  created_at?: string;
+  createdAt?: string;
 }
 
 export interface UpdateMomoRequest {
-  momo_provider: MomoProvider;
-  momo_number: string;
+  momoProvider: MomoProvider;
+  momoNumber: string;
+}
+
+export interface OptInVendorRequest {
+  businessName: string;
+}
+
+export interface AppointCampusAdminRequest {
+  userId: string;
+  campusId: string;
+}
+
+export interface OverridePostpaidRequest {
+  allowPostpaid: boolean;
+  reason?: string;
 }
 
 export interface Campus {
   id: string;
+  code: string;
   name: string;
-  short_code: string;
-  center_lat: number;
-  center_lng: number;
+  currency?: string;
+  centerLat: number;
+  centerLng: number;
+  platformCutBps?: number;
+  runnerCashCreditLimitPesewas?: number;
+  active?: boolean;
 }
 
 export interface CampusZone {
   id: string;
+  campusId?: string;
   name: string;
-  code: string;
-  base_fee_pesewas: number;
+  code?: string;
+  baseFeePesewas?: number;
 }
 
 export interface Landmark {
   id: string;
-  campus_id: string;
+  campusId: string;
+  zoneId?: string;
+  zoneName?: string;
   name: string;
   category: LandmarkCategory;
-  zone_id?: string;
-  zone_name?: string;
   lat: number;
   lng: number;
-  description?: string;
+  instructionsHint?: string;
 }
 
 export interface CampusBoundaryGeoJson {
@@ -135,109 +180,146 @@ export interface CampusBoundaryGeoJson {
 
 export interface CampusMapData {
   campus: Campus;
-  boundary: CampusBoundaryGeoJson;
+  boundary: CampusBoundaryGeoJson | null;
   zones: CampusZone[];
   landmarks: Landmark[];
 }
 
 export interface DeliveryQuote {
-  delivery_fee_pesewas: number;
-  runner_payout_pesewas: number;
-  platform_cut_pesewas: number;
-  estimated_walk_minutes: number;
-  distance_meters?: number;
+  deliveryFeePesewas: number;
+  runnerPayoutPesewas: number;
+  platformCutPesewas: number;
+  estimatedWalkMinutes: number;
+  distanceMeters?: number;
 }
 
 export interface CreateDeliveryRequest {
-  campus_id: string;
+  campusId: string;
   source: DeliverySource;
-  package_category: PackageCategory;
-  package_notes?: string;
-  pickup_landmark_id: string;
-  dropoff_landmark_id: string;
-  sender_phone?: string;
-  recipient_name: string;
-  recipient_phone: string;
-  payment_method: PaymentMethod;
+  packageCategory: PackageCategory;
+  packageDescription: string;
+  pickupLandmarkId?: string;
+  pickupZoneId: string;
+  pickupLabel: string;
+  pickupLat: number;
+  pickupLng: number;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupNotes?: string;
+  dropoffLandmarkId?: string;
+  dropoffZoneId: string;
+  dropoffLabel: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  recipientName: string;
+  recipientPhone: string;
+  roomNotes?: string;
+  paymentMethod: PaymentMethod;
+  paymentTiming?: PaymentTiming;
+  deliveryFeePesewas: number;
 }
 
-export interface DeliveryTimelineStep {
-  status: DeliveryStatus;
-  label: string;
-  timestamp?: string;
-  completed: boolean;
+export interface PaymentLinkResponse {
+  shortCode: string;
+  sharePath: string;
+  trackingCode: string;
+  pickupLabel: string;
+  dropoffLabel: string;
+  recipientName: string;
+  amountPesewas: number;
+  status: PayLinkStatus;
+  expiresAt: string;
+  paidAt?: string | null;
 }
 
 export interface DeliveryOrder {
   id: string;
-  tracking_code: string;
-  campus_id: string;
+  trackingCode: string;
+  campusId: string;
+  requesterUserId: string;
   source: DeliverySource;
-  package_category: PackageCategory;
-  package_notes?: string;
+  packageCategory: PackageCategory;
+  packageDescription: string;
+  pickupLabel: string;
+  pickupLat: number;
+  pickupLng: number;
+  dropoffLabel: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  recipientName: string;
+  recipientPhone?: string;
+  roomNotes?: string | null;
+  paymentMethod: PaymentMethod;
+  paymentTiming: PaymentTiming;
+  cashCollectionStatus: CashCollectionStatus;
+  deliveryFeePesewas: number;
+  runnerPayoutPesewas: number;
+  platformCutPesewas: number;
+  pickupCode?: string;
+  deliveryPin?: string;
   status: DeliveryStatus;
-  payment_method: PaymentMethod;
-  payment_status?: "PENDING" | "PAID" | "ESCROW_HELD" | "SETTLED" | "FAILED";
-  payment_reference?: string;
-  delivery_fee_pesewas: number;
-  runner_payout_pesewas: number;
-  platform_cut_pesewas: number;
-  estimated_walk_minutes: number;
-  pickup_landmark: Landmark;
-  dropoff_landmark: Landmark;
-  recipient_name: string;
-  recipient_phone: string;
-  pickup_code?: string;
-  delivery_pin?: string;
-  runner_name?: string;
-  runner_phone?: string;
-  runner_lat?: number;
-  runner_lng?: number;
-  created_at: string;
-  updated_at?: string;
+  paymentLink?: PaymentLinkResponse | null;
+  runnerName?: string;
+  runnerPhone?: string;
+  runnerLat?: number;
+  runnerLng?: number;
+  estimatedWalkMinutes?: number;
+  createdAt: string;
+  updatedAt?: string;
 }
 
-export interface PaymentLinkResponse {
-  delivery_id: string;
-  short_code: string;
-  pay_url: string;
-  payment_reference: string;
-  expires_at?: string;
+export interface PublicTrackingResponse {
+  trackingCode: string;
+  status: DeliveryStatus;
+  packageCategory: PackageCategory;
+  pickupLabel: string;
+  pickupLat: number;
+  pickupLng: number;
+  dropoffLabel: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  paymentMethod: PaymentMethod;
+  deliveryFeePesewas: number;
+  createdAt: string;
+  updatedAt?: string;
+  runnerName?: string;
+  runnerLat?: number;
+  runnerLng?: number;
 }
 
-export interface GuestPayDetails {
-  short_code: string;
-  tracking_code: string;
-  payment_reference: string;
-  amount_pesewas: number;
-  vendor_or_sender_name: string;
-  package_category: PackageCategory;
-  pickup_landmark_name: string;
-  dropoff_landmark_name: string;
-  recipient_name: string;
-  status: "PENDING" | "PAID" | "EXPIRED";
+export interface DeliveryHistoryEntry {
+  id: string;
+  fromStatus?: DeliveryStatus | null;
+  toStatus: DeliveryStatus;
+  changedByUserId?: string | null;
+  reason?: string | null;
+  createdAt: string;
 }
 
 export interface RunnerAssignment {
   id: string;
-  delivery_id: string;
-  tracking_code: string;
-  campus_id: string;
-  source: DeliverySource;
-  package_category: PackageCategory;
-  package_notes?: string;
-  payment_method: PaymentMethod;
+  deliveryRequestId: string;
+  trackingCode: string;
+  campusId: string;
+  source?: DeliverySource;
+  packageCategory?: PackageCategory;
+  packageDescription?: string;
+  paymentMethod: PaymentMethod;
   status: DeliveryStatus;
-  delivery_fee_pesewas: number;
-  runner_payout_pesewas: number;
-  platform_cut_pesewas: number;
-  estimated_walk_minutes: number;
-  distance_meters: number;
-  pickup_landmark: Landmark;
-  dropoff_landmark: Landmark;
-  recipient_name?: string;
-  recipient_phone?: string;
-  created_at: string;
+  deliveryFeePesewas?: number;
+  runnerPayoutPesewas: number;
+  platformCutPesewas?: number;
+  estimatedWalkMinutes: number;
+  distanceMeters: number;
+  pickupLabel: string;
+  pickupLat: number;
+  pickupLng: number;
+  dropoffLabel: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  recipientName?: string;
+  recipientPhone?: string;
+  createdAt: string;
 }
 
 export interface RunnerLocationPayload {
@@ -248,52 +330,53 @@ export interface RunnerLocationPayload {
 
 export interface LedgerEntry {
   id: string;
-  entry_type: "CREDIT" | "DEBIT";
-  account_code: string;
+  direction: "CREDIT" | "DEBIT";
+  accountCode: string;
   description: string;
-  amount_pesewas: number;
-  balance_after_pesewas?: number;
+  amountPesewas: number;
+  balanceAfterPesewas?: number;
   reference: string;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface PayoutRecord {
   id: string;
-  amount_pesewas: number;
-  momo_provider: MomoProvider;
-  momo_number: string;
-  status: "COMPLETED" | "PENDING" | "FAILED";
+  amountPesewas: number;
+  momoProvider: MomoProvider;
+  momoNumber: string;
+  status: "PENDING" | "PROCESSING" | "SETTLED" | "FAILED";
   reference: string;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface WalletSummary {
-  available_balance_pesewas: number;
-  escrow_pending_pesewas: number;
-  cash_float_pesewas: number;
-  cash_credit_limit_pesewas: number;
-  cash_runs_suspended: boolean;
-  recent_entries: LedgerEntry[];
+  availableBalancePesewas: number;
+  escrowPendingPesewas: number;
+  cashFloatPesewas: number;
+  cashCreditLimitPesewas: number;
+  cashRunsSuspended: boolean;
+  recentEntries: LedgerEntry[];
   payouts: PayoutRecord[];
 }
 
 export interface LedgerAuditSummary {
-  total_debits_pesewas: number;
-  total_credits_pesewas: number;
+  totalDebitsPesewas: number;
+  totalCreditsPesewas: number;
   balanced: boolean;
   entries: LedgerEntry[];
 }
 
 export interface AuditLogEntry {
   id: string;
-  actor_id: string;
-  actor_email?: string;
-  actor_role: UserRole;
+  actorUserId: string;
+  actorRole: UserRole;
+  targetCampusId?: string | null;
   action: string;
-  target_type: string;
-  target_id: string;
-  details: string;
-  created_at: string;
+  targetEntityType: string;
+  targetEntityId?: string | null;
+  metadataJson?: string | null;
+  ipAddress?: string | null;
+  createdAt: string;
 }
 
 export interface CreateLandmarkRequest {
@@ -301,23 +384,17 @@ export interface CreateLandmarkRequest {
   category: LandmarkCategory;
   lat: number;
   lng: number;
-  zone_id?: string;
-  description?: string;
+  zoneId?: string;
+  instructionsHint?: string;
 }
 
 export interface CreateCampusRequest {
   name: string;
-  short_code: string;
-  center_lat: number;
-  center_lng: number;
-}
-
-export interface CreateAdminRequest {
-  email: string;
-  full_name: string;
-  phone: string;
-  campus_id: string;
-  password: string;
+  code: string;
+  centerLat: number;
+  centerLng: number;
+  platformCutBps?: number;
+  runnerCashCreditLimitPesewas?: number;
 }
 
 export interface DeliverySseEvent {
@@ -325,6 +402,6 @@ export interface DeliverySseEvent {
   status?: DeliveryStatus;
   lat?: number;
   lng?: number;
-  runner_name?: string;
+  runnerName?: string;
   timestamp?: string;
 }

@@ -3,13 +3,14 @@ import type { ReactNode } from "react";
 import { AuthProvider } from "@/context/AuthContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { SiteNav } from "@/components/ui/SiteNav";
+import { BackendStatusBanner } from "@/components/ui/BackendStatusBanner";
 import { PwaInstallBanner } from "@/components/ui/PwaInstallBanner";
 import { ToastViewport } from "@/components/ui/ToastViewport";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Digiyak — Campus Walking Delivery",
-  description: "Send & track campus deliveries to hostels and lecture halls via student runners.",
+  title: "DigiYak Ghana | Local delivery, made simple",
+  description: "A Ghanaian delivery platform connecting senders, local businesses and independent runners.",
   manifest: "/manifest.json",
 };
 
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         <ThemeProvider>
           <AuthProvider>
             <SiteNav />
+            <BackendStatusBanner />
             <ToastViewport />
             {children}
             <PwaInstallBanner />

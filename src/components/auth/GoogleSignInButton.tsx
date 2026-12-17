@@ -3,9 +3,11 @@
 import Script from "next/script";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Lock } from "lucide-react";
 import { isGoogleAuthConfigured, publicEnv } from "@/config/env";
 import { useAuth } from "@/context/AuthContext";
 import { emitToast, setTokens } from "@/lib/api-client";
+import type { AuthTokens } from "@/types/digiyak";
 
 interface GoogleAccountsId {
   initialize: (config: {
@@ -30,54 +32,46 @@ declare global {
 
 export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: string }) {
   const router = useRouter();
-  const { enableDemoMode, refreshProfile } = useAuth();
+  const { refreshProfile } = useAuth();
   const btnContainerRef = useRef<HTMLDivElement | null>(null);
   const [gsiLoaded, setGsiLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   const googleReady = isGoogleAuthConfigured();
 
   const handleBridgeResponse = useCallback(
-    async (payload: { credential?: string; demo_google?: boolean }) => {
-      setBusy(true);
+    async (credential: string) => {
       try {
         const res = await fetch("/api/auth/google", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ credential }),
         });
-        const data = (await res.json()) as {
-          access_token?: string;
-          refresh_token?: string;
-          demo_mode?: boolean;
+        const data = (await res.json()) as Partial<AuthTokens> & {
+          title?: string;
           detail?: string;
         };
-        if (!res.ok) {
+        if (!res.ok || !data.accessToken || !data.refreshToken) {
           emitToast({
             level: "error",
-            title: "Google Sign-In Failed",
-            message: data.detail || "Could not verify Google account.",
+            title: data.title || "Google Sign-In Failed",
+            message: data.detail || "Could not verify Google account with backend.",
           });
           return;
         }
-        if (data.demo_mode) {
-          await enableDemoMode("CUSTOMER");
-        } else if (data.access_token && data.refresh_token) {
-          setTokens({
-            access_token: data.access_token,
-            refresh_token: data.refresh_token,
-          });
-          await refreshProfile();
-        }
+        setTokens({
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+          expiresInSeconds: data.expiresInSeconds,
+          user: data.user,
+        });
+        await refreshProfile();
         emitToast({ level: "success", message: "Signed in with Google" });
         router.push(redirectTo);
       } catch {
         emitToast({ level: "error", message: "Google Sign-In request failed." });
-      } finally {
-        setBusy(false);
       }
     },
-    [enableDemoMode, refreshProfile, redirectTo, router]
+    [refreshProfile, redirectTo, router]
   );
 
   useEffect(() => {
@@ -88,7 +82,7 @@ export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: s
     gsi.initialize({
       client_id: publicEnv.googleClientId,
       callback: (resp) => {
-        void handleBridgeResponse({ credential: resp.credential });
+        void handleBridgeResponse(resp.credential);
       },
     });
 
@@ -115,16 +109,19 @@ export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: s
   }
 
   return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => void handleBridgeResponse({ demo_google: true })}
-      className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-800 transition hover:border-emerald-500/50 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
-    >
-      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-white dark:text-zinc-900">
-        G
-      </span>
-      {busy ? "Connecting Google..." : "Continue with Google (Sandbox)"}
-    </button>
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        disabled
+        className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-500 opacity-75 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-500"
+      >
+        <Lock className="h-3.5 w-3.5" />
+        Continue with Google (Disabled)
+      </button>
+      <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
+        Requires <code className="font-mono">NEXT_PUBLIC_GOOGLE_CLIENT_ID</code> in{" "}
+        <code className="font-mono">.env.local</code>
+      </p>
+    </div>
   );
 }

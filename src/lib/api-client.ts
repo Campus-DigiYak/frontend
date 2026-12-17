@@ -1,43 +1,36 @@
 import { publicEnv } from "@/config/env";
-import { ApiError, parseProblemDetailPayload } from "@/lib/problem-details";
 import {
-  DEMO_AUDIT_LOGS,
-  DEMO_CAMPUSES,
-  DEMO_DELIVERY,
-  DEMO_GUEST_PAY,
-  DEMO_LANDMARKS,
-  DEMO_LEDGER_AUDIT,
-  DEMO_MAP_DATA,
-  DEMO_OPEN_GIGS,
-  DEMO_PAYMENT_LINK,
-  DEMO_QUOTE,
-  DEMO_WALLET,
-  buildDemoUser,
-} from "@/lib/demo-data";
+  ApiError,
+  createNetworkApiError,
+  parseProblemDetailPayload,
+} from "@/lib/problem-details";
 import type {
+  AppointCampusAdminRequest,
   AuditLogEntry,
   AuthTokens,
   Campus,
   CampusMapData,
-  CreateAdminRequest,
   CreateCampusRequest,
   CreateDeliveryRequest,
   CreateLandmarkRequest,
+  DeliveryHistoryEntry,
   DeliveryOrder,
   DeliveryQuote,
-  GuestPayDetails,
   Landmark,
   LandmarkCategory,
   LedgerAuditSummary,
   LoginRequest,
+  OptInVendorRequest,
+  OverridePostpaidRequest,
+  PageResponse,
   PaymentLinkResponse,
   ProblemDetails,
+  PublicTrackingResponse,
   RegisterRequest,
   RunnerAssignment,
   RunnerLocationPayload,
   UpdateMomoRequest,
   UserProfile,
-  UserRole,
   WalletSummary,
 } from "@/types/digiyak";
 
@@ -45,10 +38,8 @@ export const API_BASE_URL = publicEnv.apiUrl;
 
 const ACCESS_TOKEN_KEY = "digiyak_access_token";
 const REFRESH_TOKEN_KEY = "digiyak_refresh_token";
-const DEMO_MODE_KEY = "digiyak_demo_mode";
-const DEMO_ROLE_KEY = "digiyak_demo_role";
 
-export { ApiError, parseProblemDetailPayload } from "@/lib/problem-details";
+export { ApiError, createNetworkApiError, parseProblemDetailPayload } from "@/lib/problem-details";
 
 export type ToastLevel = "error" | "success" | "info" | "warning";
 export interface ApiToastEvent {
@@ -69,6 +60,70 @@ export function subscribeApiToast(listener: ToastListener): () => void {
 
 export function emitToast(event: ApiToastEvent): void {
   toastListeners.forEach((listener) => listener(event));
+}
+
+export interface BackendConnectionState {
+  status: "unknown" | "online" | "offline" | "degraded";
+  lastError: ApiError | null;
+  checkedAt: string | null;
+}
+
+let backendState: BackendConnectionState = {
+  status: "unknown",
+  lastError: null,
+  checkedAt: null,
+};
+
+type BackendStatusListener = (state: BackendConnectionState) => void;
+const backendStatusListeners = new Set<BackendStatusListener>();
+
+function updateBackendState(next: BackendConnectionState): void {
+  backendState = next;
+  backendStatusListeners.forEach((listener) => listener(backendState));
+}
+
+export function getBackendStatus(): BackendConnectionState {
+  return backendState;
+}
+
+export function subscribeBackendStatus(listener: BackendStatusListener): () => void {
+  backendStatusListeners.add(listener);
+  listener(backendState);
+  return () => {
+    backendStatusListeners.delete(listener);
+  };
+}
+
+export async function checkBackendHealth(): Promise<boolean> {
+  const endpoint = "GET /actuator/health";
+  try {
+    const res = await fetch(`${API_BASE_URL}/actuator/health`, {
+      method: "GET",
+      cache: "no-store",
+    });
+    if (res.ok) {
+      updateBackendState({
+        status: "online",
+        lastError: null,
+        checkedAt: new Date().toISOString(),
+      });
+      return true;
+    }
+    const err = await parseProblemDetails(res, endpoint);
+    updateBackendState({
+      status: res.status >= 500 ? "degraded" : "online",
+      lastError: res.status >= 500 ? err : null,
+      checkedAt: new Date().toISOString(),
+    });
+    return res.status < 500;
+  } catch (err) {
+    updateBackendState({
+      status: "offline",
+      lastError: createNetworkApiError(endpoint, err),
+      checkedAt: new Date().toISOString(),
+    });
+    return false;
+  }
 }
 
 function generateUuid(): string {
@@ -98,38 +153,14 @@ export function getRefreshToken(): string | null {
 
 export function setTokens(tokens: AuthTokens): void {
   if (!isBrowser()) return;
-  window.localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
-  window.localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
+  window.localStorage.setItem(ACCESS_TOKEN_KEY, tokens.accessToken);
+  window.localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken);
 }
 
 export function clearTokens(): void {
   if (!isBrowser()) return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
-}
-
-export function isDemoMode(): boolean {
-  if (!isBrowser()) return false;
-  return window.localStorage.getItem(DEMO_MODE_KEY) === "true";
-}
-
-export function setDemoMode(enabled: boolean): void {
-  if (!isBrowser()) return;
-  if (enabled) {
-    window.localStorage.setItem(DEMO_MODE_KEY, "true");
-  } else {
-    window.localStorage.removeItem(DEMO_MODE_KEY);
-  }
-}
-
-export function getDemoRole(): UserRole {
-  if (!isBrowser()) return "CUSTOMER";
-  return (window.localStorage.getItem(DEMO_ROLE_KEY) as UserRole) || "CUSTOMER";
-}
-
-export function setDemoRole(role: UserRole): void {
-  if (!isBrowser()) return;
-  window.localStorage.setItem(DEMO_ROLE_KEY, role);
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -147,7 +178,7 @@ async function refreshAccessToken(): Promise<string | null> {
             "Content-Type": "application/json",
             "Idempotency-Key": generateUuid(),
           },
-          body: JSON.stringify({ refresh_token: refreshToken }),
+          body: JSON.stringify({ refreshToken }),
         });
         if (!res.ok) {
           clearTokens();
@@ -155,7 +186,7 @@ async function refreshAccessToken(): Promise<string | null> {
         }
         const data = (await res.json()) as AuthTokens;
         setTokens(data);
-        return data.access_token;
+        return data.accessToken;
       } catch {
         return null;
       } finally {
@@ -167,35 +198,36 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshPromise;
 }
 
-async function parseProblemDetails(res: Response): Promise<ApiError> {
+async function parseProblemDetails(res: Response, endpoint: string): Promise<ApiError> {
   const contentType = res.headers.get("content-type") || "";
   if (contentType.includes("application/problem+json") || contentType.includes("application/json")) {
     try {
       const data = (await res.json()) as ProblemDetails;
-      return parseProblemDetailPayload(res.status, data, res.statusText);
+      return parseProblemDetailPayload(res.status, data, res.statusText, endpoint);
     } catch {
       // fall through
     }
   }
   const text = await res.text().catch(() => "");
-  return parseProblemDetailPayload(res.status, text, res.statusText || "Request Failed");
+  return parseProblemDetailPayload(
+    res.status,
+    text,
+    res.statusText || "Request Failed",
+    endpoint
+  );
 }
 
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   skipAuth?: boolean;
   silentToast?: boolean;
-  demoFallback?: () => unknown;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { body, skipAuth, silentToast, demoFallback, headers: customHeaders, ...rest } = options;
-
-  if (isDemoMode() && demoFallback) {
-    return demoFallback() as T;
-  }
+  const { body, skipAuth, silentToast, headers: customHeaders, ...rest } = options;
 
   const method = (rest.method || "GET").toUpperCase();
+  const endpoint = `${method} ${path}`;
   const headers = new Headers(customHeaders);
 
   if (body !== undefined && !headers.has("Content-Type")) {
@@ -225,14 +257,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   try {
     res = await execFetch();
   } catch (err) {
-    if (demoFallback) {
-      return demoFallback() as T;
-    }
-    const apiErr = new ApiError(
-      0,
-      "Network Error",
-      err instanceof Error ? err.message : "Unable to reach Digiyak server"
-    );
+    const apiErr = createNetworkApiError(endpoint, err);
+    updateBackendState({
+      status: "offline",
+      lastError: apiErr,
+      checkedAt: new Date().toISOString(),
+    });
     if (!silentToast) {
       emitToast({ level: "error", title: apiErr.title, message: apiErr.detail });
     }
@@ -243,17 +273,46 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     const newToken = await refreshAccessToken();
     if (newToken) {
       headers.set("Authorization", `Bearer ${newToken}`);
-      res = await execFetch();
+      try {
+        res = await execFetch();
+      } catch (err) {
+        const apiErr = createNetworkApiError(endpoint, err);
+        updateBackendState({
+          status: "offline",
+          lastError: apiErr,
+          checkedAt: new Date().toISOString(),
+        });
+        throw apiErr;
+      }
     }
   }
 
   if (!res.ok) {
-    const apiErr = await parseProblemDetails(res);
+    const apiErr = await parseProblemDetails(res, endpoint);
+    if (res.status >= 500) {
+      updateBackendState({
+        status: "degraded",
+        lastError: apiErr,
+        checkedAt: new Date().toISOString(),
+      });
+    } else {
+      updateBackendState({
+        status: "online",
+        lastError: null,
+        checkedAt: new Date().toISOString(),
+      });
+    }
     if (!silentToast) {
       emitToast({ level: "error", title: apiErr.title, message: apiErr.detail });
     }
     throw apiErr;
   }
+
+  updateBackendState({
+    status: "online",
+    lastError: null,
+    checkedAt: new Date().toISOString(),
+  });
 
   if (res.status === 204) {
     return undefined as T;
@@ -263,7 +322,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 // ============================================================================
-// Typed API Methods (Digiyak Domain & API Contract v1)
+// Typed API Methods (Digiyak Backend Spring Boot Contract v1)
 // ============================================================================
 
 export const apiClient = {
@@ -273,16 +332,6 @@ export const apiClient = {
       method: "POST",
       body: payload,
       skipAuth: true,
-      demoFallback: () => {
-        setDemoMode(true);
-        setDemoRole(payload.role);
-        const tokens: AuthTokens = {
-          access_token: "demo-access-token",
-          refresh_token: "demo-refresh-token",
-        };
-        setTokens(tokens);
-        return tokens;
-      },
     });
   },
 
@@ -291,30 +340,27 @@ export const apiClient = {
       method: "POST",
       body: payload,
       skipAuth: true,
-      demoFallback: () => {
-        setDemoMode(true);
-        const tokens: AuthTokens = {
-          access_token: "demo-access-token",
-          refresh_token: "demo-refresh-token",
-        };
-        setTokens(tokens);
-        return tokens;
-      },
     });
   },
 
   refresh(refreshToken: string): Promise<AuthTokens> {
     return request<AuthTokens>("/api/v1/auth/refresh", {
       method: "POST",
-      body: { refresh_token: refreshToken },
+      body: { refreshToken },
       skipAuth: true,
+    });
+  },
+
+  logout(): Promise<void> {
+    return request<void>("/api/v1/auth/logout", {
+      method: "POST",
+      silentToast: true,
     });
   },
 
   getMe(silentToast = true): Promise<UserProfile> {
     return request<UserProfile>("/api/v1/me", {
       silentToast,
-      demoFallback: () => buildDemoUser(getDemoRole()),
     });
   },
 
@@ -322,32 +368,51 @@ export const apiClient = {
     return request<UserProfile>("/api/v1/me/momo", {
       method: "PATCH",
       body: payload,
-      demoFallback: () => ({
-        ...buildDemoUser(getDemoRole()),
-        momo_provider: payload.momo_provider,
-        momo_number: payload.momo_number,
-      }),
     });
   },
 
-  createCampusAdmin(payload: CreateAdminRequest): Promise<UserProfile> {
+  optInRunner(): Promise<UserProfile> {
+    return request<UserProfile>("/api/v1/me/roles/runner", {
+      method: "POST",
+    });
+  },
+
+  optInVendor(payload: OptInVendorRequest): Promise<UserProfile> {
+    return request<UserProfile>("/api/v1/me/roles/vendor", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  appointCampusAdmin(payload: AppointCampusAdminRequest): Promise<UserProfile> {
     return request<UserProfile>("/api/v1/super-admin/admins", {
       method: "POST",
       body: payload,
-      demoFallback: () => ({
-        ...buildDemoUser("CAMPUS_ADMIN"),
-        email: payload.email,
-        full_name: payload.full_name,
-        phone: payload.phone,
-        campus_id: payload.campus_id,
-      }),
     });
   },
 
-  getAuditLogs(): Promise<AuditLogEntry[]> {
-    return request<AuditLogEntry[]>("/api/v1/super-admin/audit-logs", {
-      demoFallback: () => DEMO_AUDIT_LOGS,
+  revokeCampusAdmin(userId: string): Promise<UserProfile> {
+    return request<UserProfile>(`/api/v1/super-admin/admins/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
     });
+  },
+
+  overridePostpaid(userId: string, payload: OverridePostpaidRequest): Promise<UserProfile> {
+    return request<UserProfile>(
+      `/api/v1/super-admin/users/${encodeURIComponent(userId)}/postpaid`,
+      {
+        method: "PATCH",
+        body: payload,
+      }
+    );
+  },
+
+  async getAuditLogs(campusId?: string): Promise<AuditLogEntry[]> {
+    const query = campusId ? `?campusId=${encodeURIComponent(campusId)}` : "";
+    const res = await request<PageResponse<AuditLogEntry> | AuditLogEntry[]>(
+      `/api/v1/super-admin/audit-logs${query}`
+    );
+    return Array.isArray(res) ? res : res.content;
   },
 
   // --- Campus & Geospatial ---
@@ -355,14 +420,13 @@ export const apiClient = {
     return request<Campus[]>("/api/v1/campuses", {
       skipAuth: true,
       silentToast: true,
-      demoFallback: () => DEMO_CAMPUSES,
     });
   },
 
   getCampusMapData(campusId: string): Promise<CampusMapData> {
     return request<CampusMapData>(`/api/v1/campuses/${encodeURIComponent(campusId)}/map-data`, {
       skipAuth: true,
-      demoFallback: () => DEMO_MAP_DATA,
+      silentToast: true,
     });
   },
 
@@ -372,10 +436,6 @@ export const apiClient = {
       `/api/v1/campuses/${encodeURIComponent(campusId)}/landmarks${query}`,
       {
         skipAuth: true,
-        demoFallback: () =>
-          category
-            ? DEMO_LANDMARKS.filter((lm) => lm.category === category)
-            : DEMO_LANDMARKS,
       }
     );
   },
@@ -383,12 +443,12 @@ export const apiClient = {
   getDeliveryQuote(
     campusId: string,
     params: {
-      pickup_landmark_id?: string;
-      dropoff_landmark_id?: string;
-      pickup_lat?: number;
-      pickup_lng?: number;
-      dropoff_lat?: number;
-      dropoff_lng?: number;
+      pickupLandmarkId?: string;
+      dropoffLandmarkId?: string;
+      pickupLat?: number;
+      pickupLng?: number;
+      dropoffLat?: number;
+      dropoffLng?: number;
     }
   ): Promise<DeliveryQuote> {
     const search = new URLSearchParams();
@@ -396,10 +456,7 @@ export const apiClient = {
       if (v !== undefined) search.set(k, String(v));
     });
     return request<DeliveryQuote>(
-      `/api/v1/campuses/${encodeURIComponent(campusId)}/quote?${search.toString()}`,
-      {
-        demoFallback: () => DEMO_QUOTE,
-      }
+      `/api/v1/campuses/${encodeURIComponent(campusId)}/quote?${search.toString()}`
     );
   },
 
@@ -407,11 +464,6 @@ export const apiClient = {
     return request<Landmark>(`/api/v1/admin/campuses/${encodeURIComponent(campusId)}/landmarks`, {
       method: "POST",
       body: payload,
-      demoFallback: () => ({
-        id: `lm-${Date.now()}`,
-        campus_id: campusId,
-        ...payload,
-      }),
     });
   },
 
@@ -419,10 +471,6 @@ export const apiClient = {
     return request<Campus>("/api/v1/super-admin/campuses", {
       method: "POST",
       body: payload,
-      demoFallback: () => ({
-        id: payload.short_code.toLowerCase(),
-        ...payload,
-      }),
     });
   },
 
@@ -431,40 +479,34 @@ export const apiClient = {
     return request<DeliveryOrder>("/api/v1/deliveries", {
       method: "POST",
       body: payload,
-      demoFallback: () => {
-        const pickup =
-          DEMO_LANDMARKS.find((l) => l.id === payload.pickup_landmark_id) || DEMO_LANDMARKS[3];
-        const dropoff =
-          DEMO_LANDMARKS.find((l) => l.id === payload.dropoff_landmark_id) || DEMO_LANDMARKS[0];
-        return {
-          ...DEMO_DELIVERY,
-          id: `del-${Date.now()}`,
-          tracking_code: `DYK-${Math.floor(1000 + Math.random() * 9000)}`,
-          campus_id: payload.campus_id,
-          source: payload.source,
-          package_category: payload.package_category,
-          package_notes: payload.package_notes,
-          payment_method: payload.payment_method,
-          status:
-            payload.payment_method === "MOMO_PREPAID" ? "AWAITING_PAYMENT" : "FINDING_RUNNER",
-          pickup_landmark: pickup,
-          dropoff_landmark: dropoff,
-          recipient_name: payload.recipient_name,
-          recipient_phone: payload.recipient_phone,
-          created_at: new Date().toISOString(),
-        };
-      },
     });
   },
 
-  getDeliveryByTrackingCode(trackingCode: string): Promise<DeliveryOrder> {
-    return request<DeliveryOrder>(`/api/v1/deliveries/${encodeURIComponent(trackingCode)}`, {
-      skipAuth: false,
-      demoFallback: () => ({
-        ...DEMO_DELIVERY,
-        tracking_code: trackingCode.toUpperCase(),
-      }),
-    });
+  async getMyDeliveries(): Promise<DeliveryOrder[]> {
+    const res = await request<PageResponse<DeliveryOrder> | DeliveryOrder[]>(
+      "/api/v1/deliveries/mine"
+    );
+    return Array.isArray(res) ? res : res.content;
+  },
+
+  getDeliveryById(id: string): Promise<DeliveryOrder> {
+    return request<DeliveryOrder>(`/api/v1/deliveries/${encodeURIComponent(id)}`);
+  },
+
+  getDeliveryByTrackingCode(trackingCode: string): Promise<PublicTrackingResponse> {
+    return request<PublicTrackingResponse>(
+      `/api/v1/deliveries/track/${encodeURIComponent(trackingCode)}`,
+      {
+        skipAuth: true,
+        silentToast: true,
+      }
+    );
+  },
+
+  getDeliveryHistory(id: string): Promise<DeliveryHistoryEntry[]> {
+    return request<DeliveryHistoryEntry[]>(
+      `/api/v1/deliveries/${encodeURIComponent(id)}/history`
+    );
   },
 
   createPaymentLink(deliveryId: string): Promise<PaymentLinkResponse> {
@@ -472,28 +514,28 @@ export const apiClient = {
       `/api/v1/deliveries/${encodeURIComponent(deliveryId)}/payment-link`,
       {
         method: "POST",
-        demoFallback: () => ({
-          ...DEMO_PAYMENT_LINK,
-          delivery_id: deliveryId,
-        }),
       }
     );
   },
 
-  getGuestPayDetails(shortCode: string): Promise<GuestPayDetails> {
-    return request<GuestPayDetails>(`/api/v1/pay/${encodeURIComponent(shortCode)}`, {
+  cancelDelivery(id: string, reason?: string): Promise<DeliveryOrder> {
+    return request<DeliveryOrder>(`/api/v1/deliveries/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: reason ? { reason } : undefined,
+    });
+  },
+
+  getGuestPayDetails(shortCode: string): Promise<PaymentLinkResponse> {
+    return request<PaymentLinkResponse>(`/api/v1/pay/${encodeURIComponent(shortCode)}`, {
       skipAuth: true,
-      demoFallback: () => ({
-        ...DEMO_GUEST_PAY,
-        short_code: shortCode,
-      }),
+      silentToast: true,
     });
   },
 
   // --- Dispatch (Runner) ---
   getOpenAssignments(): Promise<RunnerAssignment[]> {
     return request<RunnerAssignment[]>("/api/v1/dispatch/assignments/open", {
-      demoFallback: () => DEMO_OPEN_GIGS,
+      silentToast: true,
     });
   },
 
@@ -502,11 +544,6 @@ export const apiClient = {
       `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/claim`,
       {
         method: "POST",
-        demoFallback: () => {
-          const found =
-            DEMO_OPEN_GIGS.find((g) => g.id === assignmentId) || DEMO_OPEN_GIGS[0];
-          return { ...found, status: "RUNNER_ASSIGNED" };
-        },
       }
     );
   },
@@ -516,12 +553,7 @@ export const apiClient = {
       `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/pickup`,
       {
         method: "POST",
-        body: { pickup_code: pickupCode },
-        demoFallback: () => {
-          const found =
-            DEMO_OPEN_GIGS.find((g) => g.id === assignmentId) || DEMO_OPEN_GIGS[0];
-          return { ...found, status: "IN_TRANSIT" };
-        },
+        body: { pickupCode },
       }
     );
   },
@@ -531,12 +563,7 @@ export const apiClient = {
       `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/complete`,
       {
         method: "POST",
-        body: { delivery_pin: deliveryPin },
-        demoFallback: () => {
-          const found =
-            DEMO_OPEN_GIGS.find((g) => g.id === assignmentId) || DEMO_OPEN_GIGS[0];
-          return { ...found, status: "DELIVERED" };
-        },
+        body: { deliveryPin },
       }
     );
   },
@@ -546,26 +573,25 @@ export const apiClient = {
       method: "POST",
       body: payload,
       silentToast: true,
-      demoFallback: () => undefined,
     });
   },
 
-  // --- Finance & Mock MoMo ---
+  // --- Finance ---
   getMyWallet(): Promise<WalletSummary> {
     return request<WalletSummary>("/api/v1/wallets/me", {
-      demoFallback: () => DEMO_WALLET,
+      silentToast: true,
     });
   },
 
   getAdminLedgerAudit(): Promise<LedgerAuditSummary> {
     return request<LedgerAuditSummary>("/api/v1/admin/ledger/audit", {
-      demoFallback: () => DEMO_LEDGER_AUDIT,
+      silentToast: true,
     });
   },
 
   getSuperAdminGlobalLedger(): Promise<LedgerAuditSummary> {
     return request<LedgerAuditSummary>("/api/v1/super-admin/ledger/global", {
-      demoFallback: () => DEMO_LEDGER_AUDIT,
+      silentToast: true,
     });
   },
 
@@ -575,10 +601,6 @@ export const apiClient = {
       {
         method: "POST",
         skipAuth: true,
-        demoFallback: () => ({
-          status: "PAID",
-          reference,
-        }),
       }
     );
   },

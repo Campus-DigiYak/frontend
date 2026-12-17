@@ -42,7 +42,7 @@ export function SiteNav() {
               D
             </span>
             <span className="text-base font-bold tracking-tight text-zinc-900 dark:text-white">
-              Digiyak
+              DigiYak Ghana
             </span>
           </Link>
 
