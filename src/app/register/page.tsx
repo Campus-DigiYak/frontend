@@ -12,9 +12,8 @@ import { isValidGhanaMsisdn, toGhanaMsisdn } from "@/lib/money";
 import type { Campus, MomoProvider, UserRole } from "@/types/digiyak";
 
 const SELECTABLE_ROLES: { value: UserRole; label: string; desc: string }[] = [
-  { value: "CUSTOMER", label: "Customer", desc: "Send & receive local deliveries" },
-  { value: "RUNNER", label: "Runner", desc: "Walk gigs & earn 85% fee" },
-  { value: "VENDOR_PARTNER", label: "Vendor", desc: "Food court & shop dispatch" },
+  { value: "CUSTOMER", label: "Customer", desc: "Send & receive deliveries across Ghana" },
+  { value: "RUNNER", label: "Runner", desc: "Deliver packages & earn 85% fee" },
 ];
 
 export default function RegisterPage() {
@@ -30,7 +29,6 @@ export default function RegisterPage() {
   const [studentId, setStudentId] = useState("");
   const [campusId, setCampusId] = useState("");
   const [roleIntent, setRoleIntent] = useState<UserRole>("CUSTOMER");
-  const [businessName, setBusinessName] = useState("");
   const [momoProvider, setMomoProvider] = useState<MomoProvider>("MTN");
   const [momoNumber, setMomoNumber] = useState("");
   const [password, setPassword] = useState("");
@@ -98,9 +96,6 @@ export default function RegisterPage() {
 
       if (roleIntent === "RUNNER" && normalizedMomo && isValidGhanaMsisdn(normalizedMomo)) {
         await apiClient.optInRunner();
-        await refreshProfile();
-      } else if (roleIntent === "VENDOR_PARTNER" && businessName.trim().length >= 2) {
-        await apiClient.optInVendor({ businessName: businessName.trim() });
         await refreshProfile();
       }
 
@@ -250,26 +245,7 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        {roleIntent === "VENDOR_PARTNER" && (
-          <div>
-            <label
-              htmlFor="reg-business"
-              className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              Vendor / Food Court Business Name
-            </label>
-            <input
-              id="reg-business"
-              type="text"
-              required
-              minLength={2}
-              value={businessName}
-              onChange={(e) => setBusinessName(e.target.value)}
-              placeholder="Bush Canteen Jollof Spot"
-              className={inputClass}
-            />
-          </div>
-        )}
+
 
         {roleIntent === "RUNNER" && (
           <div className="grid grid-cols-3 gap-2">

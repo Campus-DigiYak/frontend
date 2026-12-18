@@ -55,7 +55,7 @@ export default function RunnerConsolePage() {
   const [celebrationPayout, setCelebrationPayout] = useState<number | null>(null);
 
   const cashSuspended = Boolean(user?.cashRunsSuspended);
-  const runnerConsoleEnabled = isAuthenticated && Boolean(user?.roles.includes("RUNNER"));
+  const runnerConsoleEnabled = isAuthenticated;
 
   const loadOpenGigs = useCallback(async () => {
     if (!runnerConsoleEnabled) {
@@ -323,7 +323,7 @@ export default function RunnerConsolePage() {
         <section className="space-y-3 lg:col-span-8">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              Open Campus Gigs ({gigs.length})
+              Open Delivery Gigs ({gigs.length})
             </h2>
             <button
               type="button"
@@ -337,13 +337,13 @@ export default function RunnerConsolePage() {
 
           {!runnerConsoleEnabled ? (
             <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-              Sign in with an active Runner account to view campus gigs.
+              Sign in to view and claim open delivery gigs.
             </div>
           ) : gigsError ? (
             <ApiErrorAlert error={gigsError} onRetry={() => void loadOpenGigs()} />
           ) : loadingGigs ? (
             <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-              Loading open campus assignments...
+              Loading open delivery assignments...
             </div>
           ) : gigs.length === 0 ? (
             <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">

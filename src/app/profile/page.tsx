@@ -9,7 +9,6 @@ import {
   LogOut,
   ShieldAlert,
   Smartphone,
-  Store,
   UserCheck,
 } from "lucide-react";
 import { ApiErrorAlert } from "@/components/ui/ApiErrorAlert";
@@ -53,8 +52,6 @@ export default function ProfilePage() {
   const [momoInputOverride, setMomoInput] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [activatingRunner, setActivatingRunner] = useState(false);
-  const [businessName, setBusinessName] = useState("");
-  const [activatingVendor, setActivatingVendor] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const provider: MomoProvider = providerOverride ?? user?.momoProvider ?? "MTN";
@@ -106,24 +103,6 @@ export default function ProfilePage() {
       setActionError(err);
     } finally {
       setActivatingRunner(false);
-    }
-  }
-
-  async function handleOptInVendor(e: FormEvent) {
-    e.preventDefault();
-    if (businessName.trim().length < 2) return;
-    setActivatingVendor(true);
-    setActionError(null);
-    try {
-      await apiClient.optInVendor({ businessName: businessName.trim() });
-      await refreshProfile();
-      setActiveRole("VENDOR_PARTNER");
-      setBusinessName("");
-      emitToast({ level: "success", message: "Vendor Partner role activated!" });
-    } catch (err) {
-      setActionError(err);
-    } finally {
-      setActivatingVendor(false);
     }
   }
 
@@ -271,27 +250,6 @@ export default function ProfilePage() {
               </button>
             )}
 
-            {!user.roles.includes("VENDOR_PARTNER") && (
-              <form onSubmit={handleOptInVendor} className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  minLength={2}
-                  value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
-                  placeholder="Business name to join as Vendor"
-                  className="flex-1 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                />
-                <button
-                  type="submit"
-                  disabled={activatingVendor}
-                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800 hover:border-emerald-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
-                >
-                  <Store className="h-3.5 w-3.5" />
-                  {activatingVendor ? "..." : "Opt In"}
-                </button>
-              </form>
-            )}
           </section>
         </div>
 

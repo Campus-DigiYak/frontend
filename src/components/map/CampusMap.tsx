@@ -2,18 +2,38 @@
 
 import { useEffect, useRef } from "react";
 import {
+  LngLatBounds,
   Map as MapLibreMap,
   Marker,
   NavigationControl,
   Popup,
   type GeoJSONSource,
   type MapMouseEvent,
+  type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { publicEnv } from "@/config/env";
 import type { CampusBoundaryGeoJson, Landmark, LandmarkCategory } from "@/types/digiyak";
 
-const MAP_STYLE_URL = publicEnv.mapStyleUrl;
+const OSM_RASTER_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "&copy; OpenStreetMap contributors",
+    },
+  },
+  layers: [
+    {
+      id: "osm-tiles",
+      type: "raster",
+      source: "osm",
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
 
 const CATEGORY_COLORS: Record<LandmarkCategory, string> = {
   HOSTEL: "#10b981",
@@ -21,7 +41,7 @@ const CATEGORY_COLORS: Record<LandmarkCategory, string> = {
   LECTURE_HALL: "#38bdf8",
   LIBRARY: "#a78bfa",
   CAMPUS_GATE: "#f43f5e",
-  LANDMARK: "#a1a1aa",
+  LANDMARK: "#64748b",
 };
 
 interface CampusMapProps {
@@ -31,6 +51,8 @@ interface CampusMapProps {
   landmarks?: Landmark[];
   pickupLandmarkId?: string;
   dropoffLandmarkId?: string;
+  pickupCoords?: { lat: number; lng: number } | null;
+  dropoffCoords?: { lat: number; lng: number } | null;
   runnerPosition?: { lat: number; lng: number } | null;
   droppedPin?: { lat: number; lng: number } | null;
   onSelectLandmark?: (landmark: Landmark) => void;
@@ -45,6 +67,8 @@ export function CampusMap({
   landmarks = [],
   pickupLandmarkId,
   dropoffLandmarkId,
+  pickupCoords,
+  dropoffCoords,
   runnerPosition,
   droppedPin,
   onSelectLandmark,
@@ -54,6 +78,8 @@ export function CampusMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const customPickupMarkerRef = useRef<Marker | null>(null);
+  const customDropoffMarkerRef = useRef<Marker | null>(null);
   const runnerMarkerRef = useRef<Marker | null>(null);
   const droppedPinMarkerRef = useRef<Marker | null>(null);
   const onSelectRef = useRef(onSelectLandmark);
@@ -64,15 +90,15 @@ export function CampusMap({
     onMapClickRef.current = onMapClick;
   }, [onSelectLandmark, onMapClick]);
 
-  // Initialize MapLibre instance
+  // Initialize MapLibre instance with reliable OSM raster tiles
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: MAP_STYLE_URL,
+      style: OSM_RASTER_STYLE,
       center: [centerLng, centerLat],
-      zoom: 15,
+      zoom: 11,
       attributionControl: false,
     });
 
@@ -92,6 +118,10 @@ export function CampusMap({
     return () => {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
+      customPickupMarkerRef.current?.remove();
+      customPickupMarkerRef.current = null;
+      customDropoffMarkerRef.current?.remove();
+      customDropoffMarkerRef.current = null;
       runnerMarkerRef.current?.remove();
       runnerMarkerRef.current = null;
       droppedPinMarkerRef.current?.remove();
@@ -101,7 +131,13 @@ export function CampusMap({
     };
   }, [centerLat, centerLng]);
 
-  // Render campus boundary & pickup-to-dropoff route line
+  // Resolve active pickup & dropoff coordinates
+  const pickupLm = landmarks.find((l) => l.id === pickupLandmarkId);
+  const dropoffLm = landmarks.find((l) => l.id === dropoffLandmarkId);
+  const resolvedPickup = pickupCoords ?? (pickupLm ? { lat: pickupLm.lat, lng: pickupLm.lng } : null);
+  const resolvedDropoff = dropoffCoords ?? (dropoffLm ? { lat: dropoffLm.lat, lng: dropoffLm.lng } : null);
+
+  // Render boundary & pickup-to-dropoff route line
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -126,7 +162,7 @@ export function CampusMap({
             id: "campus-boundary-fill",
             type: "fill",
             source: "campus-boundary",
-            paint: { "fill-color": "#10b981", "fill-opacity": 0.07 },
+            paint: { "fill-color": "#10b981", "fill-opacity": 0.05 },
           });
           map.addLayer({
             id: "campus-boundary-line",
@@ -141,12 +177,10 @@ export function CampusMap({
         }
       }
 
-      const pickup = landmarks.find((l) => l.id === pickupLandmarkId);
-      const dropoff = landmarks.find((l) => l.id === dropoffLandmarkId);
       const routeFeature = {
         type: "FeatureCollection" as const,
         features:
-          pickup && dropoff
+          resolvedPickup && resolvedDropoff
             ? [
                 {
                   type: "Feature" as const,
@@ -154,8 +188,8 @@ export function CampusMap({
                   geometry: {
                     type: "LineString" as const,
                     coordinates: [
-                      [pickup.lng, pickup.lat],
-                      [dropoff.lng, dropoff.lat],
+                      [resolvedPickup.lng, resolvedPickup.lat],
+                      [resolvedDropoff.lng, resolvedDropoff.lat],
                     ],
                   },
                 },
@@ -190,7 +224,16 @@ export function CampusMap({
     } else {
       map.once("load", syncLayers);
     }
-  }, [boundary, landmarks, pickupLandmarkId, dropoffLandmarkId]);
+
+    if (resolvedPickup && resolvedDropoff) {
+      const bounds = new LngLatBounds(
+        [resolvedPickup.lng, resolvedPickup.lat],
+        [resolvedPickup.lng, resolvedPickup.lat]
+      );
+      bounds.extend([resolvedDropoff.lng, resolvedDropoff.lat]);
+      map.fitBounds(bounds, { padding: 56, maxZoom: 14, duration: 500 });
+    }
+  }, [boundary, resolvedPickup, resolvedDropoff]);
 
   // Render clickable landmark markers
   useEffect(() => {
@@ -199,20 +242,20 @@ export function CampusMap({
 
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = landmarks.map((lm) => {
-      const isPickup = lm.id === pickupLandmarkId;
-      const isDropoff = lm.id === dropoffLandmarkId;
+      const isPickup = !pickupCoords && lm.id === pickupLandmarkId;
+      const isDropoff = !dropoffCoords && lm.id === dropoffLandmarkId;
 
       const el = document.createElement("button");
       el.type = "button";
-      el.title = `${lm.name} (${lm.category.replace(/_/g, " ")})`;
+      el.title = lm.name;
       el.className = "flex items-center justify-center rounded-full border-2 border-zinc-950 shadow-lg transition-transform hover:scale-110";
-      el.style.width = isPickup || isDropoff ? "28px" : "20px";
-      el.style.height = isPickup || isDropoff ? "28px" : "20px";
+      el.style.width = isPickup || isDropoff ? "28px" : "18px";
+      el.style.height = isPickup || isDropoff ? "28px" : "18px";
       el.style.backgroundColor = isPickup
         ? "#10b981"
         : isDropoff
           ? "#f59e0b"
-          : CATEGORY_COLORS[lm.category] || "#a1a1aa";
+          : CATEGORY_COLORS[lm.category] || "#64748b";
       el.style.color = "#09090b";
       el.style.fontSize = "11px";
       el.style.fontWeight = "800";
@@ -224,7 +267,7 @@ export function CampusMap({
       });
 
       const popup = new Popup({ offset: 14, closeButton: false }).setHTML(
-        `<div style="color:#18181b;font-size:12px;font-weight:600">${lm.name}</div><div style="color:#52525b;font-size:10px">${lm.category.replace(/_/g, " ")}</div>`
+        `<div style="color:#18181b;font-size:12px;font-weight:600">${lm.name}</div>`
       );
 
       return new Marker({ element: el })
@@ -232,7 +275,55 @@ export function CampusMap({
         .setPopup(popup)
         .addTo(map);
     });
-  }, [landmarks, pickupLandmarkId, dropoffLandmarkId]);
+  }, [landmarks, pickupLandmarkId, dropoffLandmarkId, pickupCoords, dropoffCoords]);
+
+  // Render custom pickup pin when user clicks directly on map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!pickupCoords) {
+      customPickupMarkerRef.current?.remove();
+      customPickupMarkerRef.current = null;
+      return;
+    }
+
+    if (!customPickupMarkerRef.current) {
+      const el = document.createElement("div");
+      el.className =
+        "flex h-7 w-7 items-center justify-center rounded-full border-2 border-zinc-950 bg-emerald-500 text-[11px] font-extrabold text-zinc-950 shadow-lg";
+      el.textContent = "P";
+      customPickupMarkerRef.current = new Marker({ element: el })
+        .setLngLat([pickupCoords.lng, pickupCoords.lat])
+        .addTo(map);
+    } else {
+      customPickupMarkerRef.current.setLngLat([pickupCoords.lng, pickupCoords.lat]);
+    }
+  }, [pickupCoords]);
+
+  // Render custom dropoff pin when user clicks directly on map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!dropoffCoords) {
+      customDropoffMarkerRef.current?.remove();
+      customDropoffMarkerRef.current = null;
+      return;
+    }
+
+    if (!customDropoffMarkerRef.current) {
+      const el = document.createElement("div");
+      el.className =
+        "flex h-7 w-7 items-center justify-center rounded-full border-2 border-zinc-950 bg-amber-400 text-[11px] font-extrabold text-zinc-950 shadow-lg";
+      el.textContent = "D";
+      customDropoffMarkerRef.current = new Marker({ element: el })
+        .setLngLat([dropoffCoords.lng, dropoffCoords.lat])
+        .addTo(map);
+    } else {
+      customDropoffMarkerRef.current.setLngLat([dropoffCoords.lng, dropoffCoords.lat]);
+    }
+  }, [dropoffCoords]);
 
   // Render live animated runner marker
   useEffect(() => {
@@ -283,7 +374,7 @@ export function CampusMap({
 
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 ${heightClassName}`}
+      className={`relative w-full overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 ${heightClassName}`}
     >
       <div ref={containerRef} className="h-full w-full" />
       <div className="pointer-events-none absolute bottom-2 left-2 flex flex-wrap gap-1.5 rounded-lg bg-zinc-950/80 px-2 py-1 text-[10px] text-zinc-300 backdrop-blur">

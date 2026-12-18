@@ -217,6 +217,7 @@ export interface CreateDeliveryRequest {
   paymentMethod: PaymentMethod;
   paymentTiming?: PaymentTiming;
   deliveryFeePesewas: number;
+  weightKg?: number;
 }
 
 export interface PaymentLinkResponse {

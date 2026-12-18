@@ -15,14 +15,9 @@ export function SiteNav() {
     { href: "/", label: "Home", show: true },
     { href: "/deliveries/new", label: "Send Delivery", show: true },
     {
-      href: "/vendor",
-      label: "Vendor",
-      show: activeRole === "VENDOR_PARTNER" || activeRole === "CAMPUS_ADMIN" || activeRole === "SUPER_ADMIN",
-    },
-    {
       href: "/runner",
       label: "Runner",
-      show: activeRole === "RUNNER" || activeRole === "CUSTOMER",
+      show: true,
     },
     { href: "/wallet", label: "Wallet", show: true },
     {

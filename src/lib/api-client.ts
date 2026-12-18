@@ -449,6 +449,7 @@ export const apiClient = {
       pickupLng?: number;
       dropoffLat?: number;
       dropoffLng?: number;
+      weightKg?: number;
     }
   ): Promise<DeliveryQuote> {
     const search = new URLSearchParams();

@@ -6,15 +6,14 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   ArrowRight,
   Clock,
-  Footprints,
   Lock,
   MapPin,
   MessageCircle,
+  Navigation,
+  Scale,
   Search,
   ShieldAlert,
   Star,
-  Store,
-  User,
 } from "lucide-react";
 import { CampusMap } from "@/components/map/CampusMap";
 import { ApiErrorAlert } from "@/components/ui/ApiErrorAlert";
@@ -47,9 +46,8 @@ const PAYMENT_OPTIONS: {
   label: string;
   desc: string;
   postpaid?: boolean;
-  vendorOnly?: boolean;
 }[] = [
-  { id: "MOMO_PREPAID", label: "MoMo Prepaid", desc: "Escrow until 4-digit PIN" },
+  { id: "MOMO_PREPAID", label: "MoMo Prepaid (Paystack)", desc: "Escrow until 4-digit PIN" },
   {
     id: "MOMO_PAY_AFTER_DELIVERY",
     label: "Pay After Delivery",
@@ -62,17 +60,11 @@ const PAYMENT_OPTIONS: {
     desc: "Pay runner cash at handoff",
     postpaid: true,
   },
-  {
-    id: "VENDOR_WALLET",
-    label: "Vendor Wallet",
-    desc: "Deduct from prepaid float",
-    vendorOnly: true,
-  },
 ];
 
 export default function NewDeliveryPage() {
   const router = useRouter();
-  const { user, activeRole } = useAuth();
+  const { user } = useAuth();
 
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [selectedCampusId, setSelectedCampusId] = useState<string>("");
@@ -80,13 +72,13 @@ export default function NewDeliveryPage() {
   const [loadingMap, setLoadingMap] = useState(true);
   const [mapError, setMapError] = useState<unknown>(null);
 
-  const [source, setSource] = useState<DeliverySource>(
-    activeRole === "VENDOR_PARTNER" ? "VENDOR_WALLET" : "STUDENT_P2P"
-  );
   const [activePinTarget, setActivePinTarget] = useState<"pickup" | "dropoff">("pickup");
   const [searchQuery, setSearchQuery] = useState("");
   const [pickupId, setPickupId] = useState<string>("");
   const [dropoffId, setDropoffId] = useState<string>("");
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [weightKg, setWeightKg] = useState<number>(1);
 
   const [quote, setQuote] = useState<DeliveryQuote | null>(null);
   const [quoteError, setQuoteError] = useState<unknown>(null);
@@ -175,7 +167,18 @@ export default function NewDeliveryPage() {
   }, [loadCampusAndMap]);
 
   const loadQuote = useCallback(async () => {
-    if (!selectedCampusId || !pickupId || !dropoffId || pickupId === dropoffId) {
+    const pickupLm = mapData?.landmarks.find((l) => l.id === pickupId);
+    const dropoffLm = mapData?.landmarks.find((l) => l.id === dropoffId);
+    const pLat = pickupCoords?.lat ?? pickupLm?.lat;
+    const pLng = pickupCoords?.lng ?? pickupLm?.lng;
+    const dLat = dropoffCoords?.lat ?? dropoffLm?.lat;
+    const dLng = dropoffCoords?.lng ?? dropoffLm?.lng;
+
+    if (!selectedCampusId || pLat == null || pLng == null || dLat == null || dLng == null) {
+      setQuote(null);
+      return;
+    }
+    if (!pickupCoords && !dropoffCoords && pickupId && dropoffId && pickupId === dropoffId) {
       setQuote(null);
       return;
     }
@@ -183,8 +186,13 @@ export default function NewDeliveryPage() {
     setQuoteError(null);
     try {
       const q = await apiClient.getDeliveryQuote(selectedCampusId, {
-        pickupLandmarkId: pickupId,
-        dropoffLandmarkId: dropoffId,
+        pickupLandmarkId: pickupCoords ? undefined : pickupId || undefined,
+        dropoffLandmarkId: dropoffCoords ? undefined : dropoffId || undefined,
+        pickupLat: pLat,
+        pickupLng: pLng,
+        dropoffLat: dLat,
+        dropoffLng: dLng,
+        weightKg,
       });
       setQuote(q);
     } catch (err) {
@@ -193,7 +201,7 @@ export default function NewDeliveryPage() {
     } finally {
       setLoadingQuote(false);
     }
-  }, [selectedCampusId, pickupId, dropoffId]);
+  }, [selectedCampusId, mapData, pickupId, dropoffId, pickupCoords, dropoffCoords, weightKg]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -216,10 +224,23 @@ export default function NewDeliveryPage() {
 
   function handleMapLandmarkSelect(landmark: Landmark) {
     if (activePinTarget === "pickup") {
+      setPickupCoords(null);
       setPickupId(landmark.id);
       setActivePinTarget("dropoff");
     } else {
+      setDropoffCoords(null);
       setDropoffId(landmark.id);
+    }
+  }
+
+  function handleMapClick(lat: number, lng: number) {
+    if (activePinTarget === "pickup") {
+      setPickupCoords({ lat, lng });
+      setPickupId("");
+      setActivePinTarget("dropoff");
+    } else {
+      setDropoffCoords({ lat, lng });
+      setDropoffId("");
     }
   }
 
@@ -229,7 +250,12 @@ export default function NewDeliveryPage() {
 
     const pickupLandmark = mapData.landmarks.find((l) => l.id === pickupId);
     const dropoffLandmark = mapData.landmarks.find((l) => l.id === dropoffId);
-    if (!pickupLandmark || !dropoffLandmark || pickupId === dropoffId) {
+    const pLat = pickupCoords?.lat ?? pickupLandmark?.lat;
+    const pLng = pickupCoords?.lng ?? pickupLandmark?.lng;
+    const dLat = dropoffCoords?.lat ?? dropoffLandmark?.lat;
+    const dLng = dropoffCoords?.lng ?? dropoffLandmark?.lng;
+
+    if (pLat == null || pLng == null || dLat == null || dLng == null) {
       emitToast({
         level: "error",
         title: "Invalid Route",
@@ -258,25 +284,20 @@ export default function NewDeliveryPage() {
       return;
     }
 
-    const pickupZoneId = pickupLandmark.zoneId || mapData.zones[0]?.id || "";
-    const dropoffZoneId = dropoffLandmark.zoneId || mapData.zones[0]?.id || "";
+    const pickupZoneId = pickupLandmark?.zoneId || mapData.zones[0]?.id || "";
+    const dropoffZoneId = dropoffLandmark?.zoneId || mapData.zones[0]?.id || "";
     if (!pickupZoneId || !dropoffZoneId) {
       emitToast({
         level: "error",
-        title: "Zone Missing",
-        message: "Landmarks must belong to configured campus zones before dispatch.",
+        title: "Service Zone Missing",
+        message: "Service zones must be configured before dispatch.",
       });
       return;
     }
 
     const categoryLabel =
       PACKAGE_CATEGORIES.find((c) => c.id === packageCategory)?.label || packageCategory;
-    const isVendor = source !== "STUDENT_P2P";
-    const resolvedSource: DeliverySource = isVendor
-      ? effectivePaymentMethod === "VENDOR_WALLET"
-        ? "VENDOR_WALLET"
-        : "VENDOR_PAY_LINK"
-      : "STUDENT_P2P";
+    const resolvedSource: DeliverySource = "STUDENT_P2P";
 
     setSubmitting(true);
     setSubmitError(null);
@@ -285,26 +306,31 @@ export default function NewDeliveryPage() {
         campusId: selectedCampusId,
         source: resolvedSource,
         packageCategory,
-        packageDescription: packageNotes.trim() || `${categoryLabel} local delivery`,
-        pickupLandmarkId: pickupLandmark.id,
+        packageDescription: packageNotes.trim() || `${categoryLabel} (${weightKg} kg)`,
+        pickupLandmarkId: pickupCoords ? undefined : pickupLandmark?.id,
         pickupZoneId,
-        pickupLabel: pickupLandmark.name,
-        pickupLat: pickupLandmark.lat,
-        pickupLng: pickupLandmark.lng,
+        pickupLabel: pickupCoords
+          ? `Pin (${pickupCoords.lat.toFixed(4)}, ${pickupCoords.lng.toFixed(4)})`
+          : pickupLandmark?.name || "Pickup Pin",
+        pickupLat: pLat,
+        pickupLng: pLng,
         pickupContactName: contactName,
         pickupContactPhone: toGhanaMsisdn(rawContactPhone),
-        pickupNotes: pickupLandmark.instructionsHint,
-        dropoffLandmarkId: dropoffLandmark.id,
+        pickupNotes: pickupLandmark?.instructionsHint,
+        dropoffLandmarkId: dropoffCoords ? undefined : dropoffLandmark?.id,
         dropoffZoneId,
-        dropoffLabel: dropoffLandmark.name,
-        dropoffLat: dropoffLandmark.lat,
-        dropoffLng: dropoffLandmark.lng,
+        dropoffLabel: dropoffCoords
+          ? `Pin (${dropoffCoords.lat.toFixed(4)}, ${dropoffCoords.lng.toFixed(4)})`
+          : dropoffLandmark?.name || "Dropoff Pin",
+        dropoffLat: dLat,
+        dropoffLng: dLng,
         recipientName: recipientName.trim(),
         recipientPhone: toGhanaMsisdn(recipientPhone),
         roomNotes: packageNotes.trim() || undefined,
         paymentMethod: effectivePaymentMethod,
         paymentTiming: effectivePaymentMethod === "MOMO_PREPAID" ? "PREPAID" : "PAY_ON_DELIVERY",
         deliveryFeePesewas: quote.deliveryFeePesewas,
+        weightKg,
       });
       setCreatedOrder(order);
       if (order.paymentLink?.sharePath) {
@@ -446,37 +472,10 @@ export default function NewDeliveryPage() {
               </select>
             ) : (
               <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                {mapData?.campus.name || "Loading service area..."}
+                {mapData?.campus.name || "Ghana Nationwide Delivery"}
               </p>
             )}
           </div>
-        </div>
-
-        <div className="flex rounded-xl border border-zinc-200 bg-white p-1 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-          <button
-            type="button"
-            onClick={() => setSource("STUDENT_P2P")}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold ${
-              source === "STUDENT_P2P"
-                ? "bg-emerald-500 text-zinc-950"
-                : "text-zinc-600 dark:text-zinc-400"
-            }`}
-          >
-            <User className="h-3.5 w-3.5" />
-            P2P
-          </button>
-          <button
-            type="button"
-            onClick={() => setSource("VENDOR_WALLET")}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold ${
-              source !== "STUDENT_P2P"
-                ? "bg-emerald-500 text-zinc-950"
-                : "text-zinc-600 dark:text-zinc-400"
-            }`}
-          >
-            <Store className="h-3.5 w-3.5" />
-            Vendor
-          </button>
         </div>
       </header>
 
@@ -540,7 +539,10 @@ export default function NewDeliveryPage() {
                 landmarks={mapData.landmarks}
                 pickupLandmarkId={pickupId}
                 dropoffLandmarkId={dropoffId}
+                pickupCoords={pickupCoords}
+                dropoffCoords={dropoffCoords}
                 onSelectLandmark={handleMapLandmarkSelect}
+                onMapClick={handleMapClick}
                 heightClassName="h-56 lg:h-[380px]"
               />
             </div>
@@ -552,7 +554,7 @@ export default function NewDeliveryPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter hostels, food courts, lecture halls..."
+                  placeholder="Search Ghana cities, hubs, or tap map to pin..."
                   className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2 pl-8 pr-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:placeholder:text-zinc-500"
                 />
               </div>
@@ -582,7 +584,10 @@ export default function NewDeliveryPage() {
                   <select
                     id="pickup-select"
                     value={pickupId}
-                    onChange={(e) => setPickupId(e.target.value)}
+                    onChange={(e) => {
+                      setPickupCoords(null);
+                      setPickupId(e.target.value);
+                    }}
                     className={inputClass}
                   >
                     {filteredLandmarks.map((l) => (
@@ -618,7 +623,10 @@ export default function NewDeliveryPage() {
                   <select
                     id="dropoff-select"
                     value={dropoffId}
-                    onChange={(e) => setDropoffId(e.target.value)}
+                    onChange={(e) => {
+                      setDropoffCoords(null);
+                      setDropoffId(e.target.value);
+                    }}
                     className={inputClass}
                   >
                     {filteredLandmarks.map((l) => (
@@ -654,12 +662,16 @@ export default function NewDeliveryPage() {
                 {quote && (
                   <div className="text-right text-xs text-zinc-700 dark:text-zinc-300">
                     <p className="inline-flex items-center gap-1 font-medium">
-                      <Footprints className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      {quote.estimatedWalkMinutes} min walk
+                      <Navigation className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      {quote.distanceMeters != null
+                        ? quote.distanceMeters >= 1000
+                          ? `${(quote.distanceMeters / 1000).toFixed(1)} km`
+                          : `${quote.distanceMeters} m`
+                        : "Route"}{" "}
+                      • ~{quote.estimatedWalkMinutes} min
                     </p>
                     <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                      <Clock className="h-3 w-3" /> Runner gets{" "}
-                      {formatPesewas(quote.runnerPayoutPesewas)}
+                      <Clock className="h-3 w-3" /> Runner 85%: {formatPesewas(quote.runnerPayoutPesewas)} • Fee 15%: {formatPesewas(quote.platformCutPesewas)}
                     </p>
                   </div>
                 )}
@@ -691,11 +703,52 @@ export default function NewDeliveryPage() {
                 </div>
               </div>
 
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    <Scale className="h-3.5 w-3.5 text-emerald-500" />
+                    Package Weight (kg)
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    {weightKg} kg
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 5, 10].map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setWeightKg(w)}
+                      className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                        weightKg === w
+                          ? "border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                          : "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
+                      }`}
+                    >
+                      {w} kg
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={100}
+                    step={0.5}
+                    aria-label="Custom package weight in kg"
+                    value={weightKg}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      setWeightKg(Number.isFinite(val) && val > 0 ? val : 1);
+                    }}
+                    className="w-20 rounded-xl border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+              </div>
+
               <input
                 type="text"
                 value={packageNotes}
                 onChange={(e) => setPackageNotes(e.target.value)}
-                placeholder="Item notes (e.g. 1x Waakye + egg, call at porter's lodge)"
+                placeholder="Item notes (e.g. Fragile box, call on arrival)"
                 className={inputClass}
               />
 
@@ -750,7 +803,7 @@ export default function NewDeliveryPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                {PAYMENT_OPTIONS.filter((opt) => !opt.vendorOnly || source !== "STUDENT_P2P").map(
+                {PAYMENT_OPTIONS.map(
                   (opt) => {
                     const disabled = Boolean(opt.postpaid && postpaidBlocked);
                     const selected = effectivePaymentMethod === opt.id;
