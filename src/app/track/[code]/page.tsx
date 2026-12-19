@@ -56,6 +56,7 @@ export default function TrackDeliveryPage() {
   const [error, setError] = useState<unknown>(null);
   const [runnerPos, setRunnerPos] = useState<{ lat: number; lng: number } | null>(null);
   const [payLinkPath, setPayLinkPath] = useState<string | null>(null);
+  const [payingOwner, setPayingOwner] = useState(false);
 
   const fetchOrder = useCallback(async () => {
     if (!trackingCode) return;
@@ -106,12 +107,21 @@ export default function TrackDeliveryPage() {
       activeStatus !== "DELIVERED" &&
       activeStatus !== "CANCELLED" &&
       activeStatus !== "REFUNDED",
-    onEvent: (evt) => {
-      if (evt.status) {
+    onNamedEvent: (eventName, payload) => {
+      const evt = payload as DeliverySseEvent;
+      if (eventName === "status" && evt.status) {
         setTracking((prev) => (prev ? { ...prev, status: evt.status! } : prev));
-      }
-      if (typeof evt.lat === "number" && typeof evt.lng === "number") {
-        setRunnerPos({ lat: evt.lat, lng: evt.lng });
+        setOwnerOrder((prev) => (prev ? { ...prev, status: evt.status! } : prev));
+      } else if (
+        eventName === "location" &&
+        evt.lat != null &&
+        evt.lng != null
+      ) {
+        const lat = Number(evt.lat);
+        const lng = Number(evt.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          setRunnerPos({ lat, lng });
+        }
       }
     },
     onFallbackPoll: () => {
@@ -119,6 +129,34 @@ export default function TrackDeliveryPage() {
     },
     pollIntervalMs: 5000,
   });
+
+  async function handleOwnerPayNow() {
+    if (!ownerOrder) return;
+    setPayingOwner(true);
+    try {
+      const intent = await apiClient.initializePayment(ownerOrder.id);
+      if (intent.mockApprovalRequired) {
+        await apiClient.approveMockPayment(intent.reference);
+        emitToast({
+          level: "success",
+          title: "Escrow Payment Confirmed",
+          message: "Your delivery is now open for runners.",
+        });
+        await fetchOrder();
+      } else if (intent.checkoutUrl) {
+        window.location.href = intent.checkoutUrl;
+      } else {
+        emitToast({
+          level: "info",
+          message: `Payment initialized (${intent.reference}). Complete payment to dispatch.`,
+        });
+      }
+    } catch {
+      // toast handled by apiClient
+    } finally {
+      setPayingOwner(false);
+    }
+  }
 
   async function handleShareWhatsApp() {
     if (!tracking) return;
@@ -243,12 +281,12 @@ export default function TrackDeliveryPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         <div className="lg:col-span-7">
           <CampusMap
-            centerLat={tracking.pickupLat || mapData?.campus.centerLat || 5.6506}
-            centerLng={tracking.pickupLng || mapData?.campus.centerLng || -0.1869}
+            centerLat={tracking.pickupLat || mapData?.campus.centerLat || 7.9465}
+            centerLng={tracking.pickupLng || mapData?.campus.centerLng || -1.0232}
             boundary={mapData?.boundary}
             landmarks={mapLandmarks}
-            pickupLandmarkId={mapData ? undefined : "pickup"}
-            dropoffLandmarkId={mapData ? undefined : "dropoff"}
+            pickupCoords={{ lat: tracking.pickupLat, lng: tracking.pickupLng }}
+            dropoffCoords={{ lat: tracking.dropoffLat, lng: tracking.dropoffLng }}
             runnerPosition={runnerPos}
             heightClassName="h-56 lg:h-[440px]"
           />
@@ -298,7 +336,8 @@ export default function TrackDeliveryPage() {
             </ol>
           </section>
 
-          {/* Security Code Cards (shown to authenticated owner) */}
+          {/* Security Code Cards (only shown to authenticated order owner) */}
+          {ownerOrder && (
           <section className="grid grid-cols-2 gap-3">
             <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/80">
               <div className="flex items-center justify-between">
@@ -306,7 +345,7 @@ export default function TrackDeliveryPage() {
                   <KeyRound className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                   Pickup Code
                 </p>
-                {ownerOrder?.pickupCode && (
+                {ownerOrder.pickupCode && (
                   <button
                     type="button"
                     aria-label="Copy pickup code"
@@ -321,7 +360,7 @@ export default function TrackDeliveryPage() {
                 )}
               </div>
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.22em] text-amber-600 dark:text-amber-300">
-                {ownerOrder?.pickupCode || "••••"}
+                {ownerOrder.pickupCode || "••••"}
               </p>
               <p className="mt-1 text-[10px] text-zinc-500">Sender gives to runner</p>
             </div>
@@ -332,7 +371,7 @@ export default function TrackDeliveryPage() {
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   Delivery PIN
                 </p>
-                {ownerOrder?.deliveryPin && (
+                {ownerOrder.deliveryPin && (
                   <button
                     type="button"
                     aria-label="Copy delivery PIN"
@@ -347,13 +386,14 @@ export default function TrackDeliveryPage() {
                 )}
               </div>
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.22em] text-emerald-700 dark:text-emerald-300">
-                {ownerOrder?.deliveryPin || "••••"}
+                {ownerOrder.deliveryPin || "••••"}
               </p>
               <p className="mt-1 text-[10px] text-zinc-600 dark:text-zinc-400">
                 Recipient gives at handoff
               </p>
             </div>
           </section>
+          )}
 
           {(ownerOrder?.runnerName || tracking.runnerName) && (
             <section className="flex items-center justify-between rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
@@ -387,14 +427,23 @@ export default function TrackDeliveryPage() {
               Share via WhatsApp
             </button>
 
-            {tracking.status === "AWAITING_PAYMENT" && payLinkPath && (
+            {tracking.status === "AWAITING_PAYMENT" && ownerOrder ? (
+              <button
+                type="button"
+                disabled={payingOwner}
+                onClick={() => void handleOwnerPayNow()}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-bold text-amber-800 hover:bg-amber-500/25 disabled:opacity-60 dark:text-amber-300"
+              >
+                {payingOwner ? "Processing..." : "Pay Escrow Now"}
+              </button>
+            ) : tracking.status === "AWAITING_PAYMENT" && payLinkPath ? (
               <Link
                 href={payLinkPath}
                 className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-bold text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
               >
                 Pay Now
               </Link>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

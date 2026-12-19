@@ -16,7 +16,7 @@ export function MobileBottomNav() {
       href: "/runner",
       label: "Runner",
       icon: Bike,
-      show: activeRole === "RUNNER" || activeRole === "CUSTOMER",
+      show: true,
     },
     { href: "/wallet", label: "Wallet", icon: Wallet, show: true },
     {

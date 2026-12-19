@@ -99,7 +99,7 @@ export default function RegisterPage() {
         await refreshProfile();
       }
 
-      router.push("/profile");
+      router.push("/");
     } catch (err) {
       setSubmitError(err);
     } finally {
@@ -144,7 +144,7 @@ export default function RegisterPage() {
           <span className="mb-2 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
             I am joining as
           </span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {SELECTABLE_ROLES.map((item) => {
               const selected = roleIntent === item.value;
               return (
@@ -353,7 +353,7 @@ export default function RegisterPage() {
           <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
         </div>
 
-        <GoogleSignInButton />
+        <GoogleSignInButton campusId={campusId || undefined} redirectTo="/" />
       </form>
 
       <p className="mt-5 text-center text-sm text-zinc-600 dark:text-zinc-400">

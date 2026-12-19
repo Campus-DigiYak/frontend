@@ -327,6 +327,25 @@ export interface RunnerLocationPayload {
   lat: number;
   lng: number;
   heading?: number;
+  deliveryRequestId?: string;
+}
+
+export interface PaymentIntentResponse {
+  reference: string;
+  deliveryRequestId: string;
+  amountPesewas: number;
+  currency: string;
+  provider: string;
+  status: "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+  checkoutUrl?: string | null;
+  mockApprovalRequired: boolean;
+}
+
+export interface HandoffPaymentInfo {
+  shortCode: string;
+  sharePath: string;
+  trackingCode: string;
+  amountPesewas: number;
 }
 
 export interface LedgerEntry {
@@ -399,7 +418,8 @@ export interface CreateCampusRequest {
 }
 
 export interface DeliverySseEvent {
-  type: "STATUS_UPDATE" | "RUNNER_LOCATION" | "PAYMENT_CONFIRMED" | "PING";
+  type?: "STATUS_UPDATE" | "RUNNER_LOCATION" | "PAYMENT_CONFIRMED" | "PING";
+  trackingCode?: string;
   status?: DeliveryStatus;
   lat?: number;
   lng?: number;

@@ -2,21 +2,26 @@
 
 import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL, getAccessToken } from "@/lib/api-client";
+import { parseSseBuffer } from "@/lib/sse-parser";
 
 export type SseConnectionState = "connected" | "reconnecting" | "disconnected";
 
 interface UseSseOptions<T> {
   path: string;
   enabled?: boolean;
-  onEvent: (data: T) => void;
+  onEvent?: (data: T) => void;
+  onNamedEvent?: (eventName: string, data: unknown) => void;
   onFallbackPoll?: () => void;
   pollIntervalMs?: number;
 }
+
+const CONTROL_EVENTS = new Set(["ping", "connected", "heartbeat"]);
 
 export function useSse<T>({
   path,
   enabled = true,
   onEvent,
+  onNamedEvent,
   onFallbackPoll,
   pollIntervalMs = 5000,
 }: UseSseOptions<T>) {
@@ -25,12 +30,14 @@ export function useSse<T>({
   const [streamStatus, setStreamStatus] = useState<SseConnectionState>("disconnected");
   const [streamError, setStreamError] = useState<string | null>(null);
   const onEventRef = useRef(onEvent);
+  const onNamedEventRef = useRef(onNamedEvent);
   const onPollRef = useRef(onFallbackPoll);
 
   useEffect(() => {
     onEventRef.current = onEvent;
+    onNamedEventRef.current = onNamedEvent;
     onPollRef.current = onFallbackPoll;
-  }, [onEvent, onFallbackPoll]);
+  }, [onEvent, onNamedEvent, onFallbackPoll]);
 
   useEffect(() => {
     if (!enabled) {
@@ -93,21 +100,23 @@ export function useSse<T>({
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() || "";
+          const { events, remainder } = parseSseBuffer(buffer);
+          buffer = remainder;
 
-          for (const frame of frames) {
-            const dataLines = frame
-              .split("\n")
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).trim());
-            if (dataLines.length === 0) continue;
-            const raw = dataLines.join("\n");
+          for (const frame of events) {
+            if (CONTROL_EVENTS.has(frame.event)) {
+              continue;
+            }
             try {
-              const parsed = JSON.parse(raw) as T;
-              onEventRef.current(parsed);
+              const parsed = JSON.parse(frame.data) as unknown;
+              if (onNamedEventRef.current) {
+                onNamedEventRef.current(frame.event, parsed);
+              }
+              if (onEventRef.current) {
+                onEventRef.current(parsed as T);
+              }
             } catch {
-              // ignore heartbeat / non-JSON frames
+              // ignore non-JSON frames
             }
           }
         }

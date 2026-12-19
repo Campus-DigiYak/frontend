@@ -30,11 +30,19 @@ declare global {
   }
 }
 
-export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: string }) {
+export function GoogleSignInButton({
+  redirectTo = "/",
+  campusId,
+}: {
+  redirectTo?: string;
+  campusId?: string;
+}) {
   const router = useRouter();
   const { refreshProfile } = useAuth();
   const btnContainerRef = useRef<HTMLDivElement | null>(null);
-  const [gsiLoaded, setGsiLoaded] = useState(false);
+  const [gsiLoaded, setGsiLoaded] = useState(
+    () => typeof window !== "undefined" && Boolean(window.google?.accounts?.id)
+  );
 
   const googleReady = isGoogleAuthConfigured();
 
@@ -44,7 +52,7 @@ export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: s
         const res = await fetch("/api/auth/google", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ credential }),
+          body: JSON.stringify({ credential, campusId }),
         });
         const data = (await res.json()) as Partial<AuthTokens> & {
           title?: string;
@@ -71,7 +79,7 @@ export function GoogleSignInButton({ redirectTo = "/profile" }: { redirectTo?: s
         emitToast({ level: "error", message: "Google Sign-In request failed." });
       }
     },
-    [refreshProfile, redirectTo, router]
+    [campusId, refreshProfile, redirectTo, router]
   );
 
   useEffect(() => {

@@ -51,15 +51,32 @@ export async function POST(req: Request) {
     const tokenInfo = (await tokenInfoRes.json()) as {
       aud?: string;
       email?: string;
+      email_verified?: string | boolean;
       name?: string;
     };
-    if (tokenInfo.aud && tokenInfo.aud !== publicEnv.googleClientId) {
+    const expectedAudience =
+      process.env.GOOGLE_CLIENT_ID?.trim() || publicEnv.googleClientId.trim();
+    if (!tokenInfo.aud || tokenInfo.aud !== expectedAudience) {
       return NextResponse.json(
         {
           type: "https://digiyak.app/errors/unauthorized",
           title: "Token Audience Mismatch",
           status: 401,
           detail: "Google token audience does not match NEXT_PUBLIC_GOOGLE_CLIENT_ID.",
+        },
+        { status: 401 }
+      );
+    }
+    const emailVerified =
+      tokenInfo.email_verified === true ||
+      String(tokenInfo.email_verified).toLowerCase() === "true";
+    if (!emailVerified || !tokenInfo.email) {
+      return NextResponse.json(
+        {
+          type: "https://digiyak.app/errors/unauthorized",
+          title: "Unverified Google Account",
+          status: 401,
+          detail: "A verified Google email address is required.",
         },
         { status: 401 }
       );
@@ -72,9 +89,7 @@ export async function POST(req: Request) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idToken: body.credential,
-          email: tokenInfo.email,
-          fullName: tokenInfo.name,
-          campusId: body.campusId,
+          campusId: body.campusId || undefined,
         }),
       });
     } catch {

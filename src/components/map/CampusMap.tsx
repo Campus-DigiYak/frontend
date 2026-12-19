@@ -77,6 +77,7 @@ export function CampusMap({
 }: CampusMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const initialCenterRef = useRef<{ lat: number; lng: number }>({ lat: centerLat, lng: centerLng });
   const markersRef = useRef<Marker[]>([]);
   const customPickupMarkerRef = useRef<Marker | null>(null);
   const customDropoffMarkerRef = useRef<Marker | null>(null);
@@ -90,16 +91,16 @@ export function CampusMap({
     onMapClickRef.current = onMapClick;
   }, [onSelectLandmark, onMapClick]);
 
-  // Initialize MapLibre instance with reliable OSM raster tiles
+  // Initialize MapLibre instance once with reliable OSM raster tiles
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = new MapLibreMap({
       container: containerRef.current,
       style: OSM_RASTER_STYLE,
-      center: [centerLng, centerLat],
+      center: [initialCenterRef.current.lng, initialCenterRef.current.lat],
       zoom: 11,
-      attributionControl: false,
+      attributionControl: { compact: true },
     });
 
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
@@ -129,6 +130,17 @@ export function CampusMap({
       map.remove();
       mapRef.current = null;
     };
+  }, []);
+
+  // Re-center smoothly when campus/hub center changes without tearing down map instance
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const prev = initialCenterRef.current;
+    if (prev.lat !== centerLat || prev.lng !== centerLng) {
+      initialCenterRef.current = { lat: centerLat, lng: centerLng };
+      map.easeTo({ center: [centerLng, centerLat], duration: 400 });
+    }
   }, [centerLat, centerLng]);
 
   // Resolve active pickup & dropoff coordinates
@@ -266,9 +278,12 @@ export function CampusMap({
         onSelectRef.current?.(lm);
       });
 
-      const popup = new Popup({ offset: 14, closeButton: false }).setHTML(
-        `<div style="color:#18181b;font-size:12px;font-weight:600">${lm.name}</div>`
-      );
+      const popupEl = document.createElement("div");
+      popupEl.style.color = "#18181b";
+      popupEl.style.fontSize = "12px";
+      popupEl.style.fontWeight = "600";
+      popupEl.textContent = lm.name;
+      const popup = new Popup({ offset: 14, closeButton: false }).setDOMContent(popupEl);
 
       return new Marker({ element: el })
         .setLngLat([lm.lng, lm.lat])

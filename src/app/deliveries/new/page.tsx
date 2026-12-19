@@ -64,7 +64,7 @@ const PAYMENT_OPTIONS: {
 
 export default function NewDeliveryPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [selectedCampusId, setSelectedCampusId] = useState<string>("");
@@ -210,17 +210,59 @@ export default function NewDeliveryPage() {
     return () => window.clearTimeout(timer);
   }, [loadQuote]);
 
-  const filteredLandmarks = useMemo(() => {
+  const filteredPickupLandmarks = useMemo(() => {
     if (!mapData) return [];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return mapData.landmarks;
     return mapData.landmarks.filter(
       (l) =>
+        l.id === pickupId ||
         l.name.toLowerCase().includes(q) ||
         l.category.toLowerCase().includes(q) ||
         (l.zoneName || "").toLowerCase().includes(q)
     );
-  }, [mapData, searchQuery]);
+  }, [mapData, searchQuery, pickupId]);
+
+  const filteredDropoffLandmarks = useMemo(() => {
+    if (!mapData) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return mapData.landmarks;
+    return mapData.landmarks.filter(
+      (l) =>
+        l.id === dropoffId ||
+        l.name.toLowerCase().includes(q) ||
+        l.category.toLowerCase().includes(q) ||
+        (l.zoneName || "").toLowerCase().includes(q)
+    );
+  }, [mapData, searchQuery, dropoffId]);
+
+  function handleUseMyGps() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      emitToast({ level: "error", message: "Geolocation is unavailable on this browser." });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        if (activePinTarget === "pickup") {
+          setPickupCoords(coords);
+          setPickupId("");
+          setActivePinTarget("dropoff");
+        } else {
+          setDropoffCoords(coords);
+          setDropoffId("");
+        }
+        emitToast({ level: "success", message: `Pinned ${activePinTarget} to your GPS location.` });
+      },
+      () => {
+        emitToast({ level: "error", message: "Could not read GPS location. Tap the map to pin instead." });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }
 
   function handleMapLandmarkSelect(landmark: Landmark) {
     if (activePinTarget === "pickup") {
@@ -246,6 +288,15 @@ export default function NewDeliveryPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!isAuthenticated) {
+      emitToast({
+        level: "warning",
+        title: "Sign In Required",
+        message: "Sign in or create an account before requesting a runner.",
+      });
+      router.push("/login");
+      return;
+    }
     if (!mapData || !quote) return;
 
     const pickupLandmark = mapData.landmarks.find((l) => l.id === pickupId);
@@ -509,6 +560,13 @@ export default function NewDeliveryPage() {
                 <div className="flex gap-1.5">
                   <button
                     type="button"
+                    onClick={handleUseMyGps}
+                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1 font-semibold text-zinc-700 hover:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  >
+                    Use GPS
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActivePinTarget("pickup")}
                     className={`rounded-lg px-2.5 py-1 font-semibold ${
                       activePinTarget === "pickup"
@@ -590,7 +648,7 @@ export default function NewDeliveryPage() {
                     }}
                     className={inputClass}
                   >
-                    {filteredLandmarks.map((l) => (
+                    {filteredPickupLandmarks.map((l) => (
                       <option key={l.id} value={l.id}>
                         {favoriteIds.includes(l.id) ? "★ " : ""}
                         {l.name} ({l.category.replace(/_/g, " ")})
@@ -629,7 +687,7 @@ export default function NewDeliveryPage() {
                     }}
                     className={inputClass}
                   >
-                    {filteredLandmarks.map((l) => (
+                    {filteredDropoffLandmarks.map((l) => (
                       <option key={l.id} value={l.id}>
                         {favoriteIds.includes(l.id) ? "★ " : ""}
                         {l.name} ({l.category.replace(/_/g, " ")})

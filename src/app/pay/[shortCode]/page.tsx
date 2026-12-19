@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { ApiErrorAlert } from "@/components/ui/ApiErrorAlert";
 import { isPaystackConfigured, isStripeConfigured, publicEnv } from "@/config/env";
+import { useAuth } from "@/context/AuthContext";
 import { apiClient, emitToast } from "@/lib/api-client";
 import { formatPesewas, isValidGhanaMsisdn, toGhanaMsisdn } from "@/lib/money";
 import type { MomoProvider, PaymentLinkResponse } from "@/types/digiyak";
@@ -73,6 +74,7 @@ declare global {
 export default function GuestPayPage() {
   const params = useParams<{ shortCode: string }>();
   const searchParams = useSearchParams();
+  const { isAuthenticated } = useAuth();
   const shortCode = params?.shortCode || "";
 
   const [details, setDetails] = useState<PaymentLinkResponse | null>(null);
@@ -267,16 +269,39 @@ export default function GuestPayPage() {
 
   async function handleBackendMockApproval() {
     if (!details) return;
+    if (!isAuthenticated) {
+      emitToast({
+        level: "warning",
+        title: "Sign In Required",
+        message: "Sign in as the order owner to approve sandbox escrow payments.",
+      });
+      return;
+    }
     setApproving(true);
     setActionError(null);
     try {
-      await apiClient.approveMockPayment(details.shortCode);
+      const mine = await apiClient.getMyDeliveries();
+      const order = mine.find((o) => o.trackingCode === details.trackingCode);
+      if (!order) {
+        throw new Error(
+          "Only the signed-in order owner can approve mock payments on the backend."
+        );
+      }
+      const intent = await apiClient.initializePayment(order.id);
+      if (intent.mockApprovalRequired) {
+        await apiClient.approveMockPayment(intent.reference);
+      } else if (intent.status !== "SUCCEEDED") {
+        throw new Error(
+          "Backend is not in mock payment mode. Use Paystack or Stripe checkout above."
+        );
+      }
       setPaid(true);
       emitToast({
         level: "success",
         title: "Payment Confirmed",
         message: `${formatPesewas(details.amountPesewas)} held in Digiyak Escrow.`,
       });
+      await loadDetails();
     } catch (err) {
       setActionError(err);
     } finally {
@@ -435,7 +460,7 @@ export default function GuestPayPage() {
                 )}
               </div>
 
-              {/* Backend Mock MoMo Endpoint */}
+              {/* Backend Mock MoMo Endpoint (requires signed-in order owner) */}
               <button
                 type="button"
                 disabled={approving}
@@ -445,7 +470,9 @@ export default function GuestPayPage() {
                 <Zap className="h-3.5 w-3.5" />
                 {approving
                   ? "Approving on Backend..."
-                  : "Approve via Backend MoMo Endpoint (/payments/mock)"}
+                  : isAuthenticated
+                    ? "Approve Escrow Payment (Sandbox Mode)"
+                    : "Sign In as Owner for Sandbox Approval"}
               </button>
 
               <p className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">

@@ -26,7 +26,7 @@ export default function LoginPage() {
         ? identifier.trim()
         : toGhanaMsisdn(identifier.trim());
       await login({ identifier: normalized, password });
-      router.push("/profile");
+      router.push("/");
     } catch (err) {
       setError(err);
     } finally {
@@ -43,13 +43,13 @@ export default function LoginPage() {
     <main className="mx-auto flex min-h-[calc(100dvh-57px)] w-full max-w-md flex-col justify-center px-5 py-10">
       <div className="mb-8">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-          DIGIYAK CAMPUS
+          DIGIYAK GHANA
         </span>
         <h1 className="mt-4 text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
-          Sign in to Digiyak
+          Sign in to DigiYak
         </h1>
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Fast campus walking deliveries with MoMo escrow &amp; 4-digit handoff codes.
+          Send packages or run deliveries anywhere in Ghana with MoMo escrow &amp; PIN handoff.
         </p>
       </div>
 
@@ -116,7 +116,7 @@ export default function LoginPage() {
           <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
         </div>
 
-        <GoogleSignInButton />
+        <GoogleSignInButton redirectTo="/" />
       </form>
 
       <p className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">

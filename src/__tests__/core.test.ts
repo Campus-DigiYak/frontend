@@ -18,6 +18,7 @@ import {
   isPaystackConfigured,
   isStripeConfigured,
 } from "../config/env.ts";
+import { parseSseBuffer } from "../lib/sse-parser.ts";
 
 test("formatPesewas formats positive, zero, and negative pesewas as GHS", () => {
   assert.equal(formatPesewas(1250), "GHS 12.50");
@@ -104,4 +105,29 @@ test("env placeholder flags return false for INSERT_ placeholders", () => {
 
   process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY = "pk_test_replace_me";
   assert.equal(isPaystackConfigured(), false);
+});
+
+test("parseSseBuffer parses named events, CRLF separators, and incomplete trailing chunks", () => {
+  const chunk =
+    ": heartbeat comment\r\n\r\n" +
+    "event: ping\r\ndata: {\"timestamp\":\"2026-12-19T00:00:00Z\"}\r\n\r\n" +
+    "event: assignment\ndata: {\"id\":\"gig-1\",\"trackingCode\":\"DYK-1\"}\n\n" +
+    "event: assignment_removed\ndata: {\"id\":\"gig-1\"}\n\n" +
+    "event: status\ndata: {\"trackingCode\":\"DYK-1\"";
+
+  const { events, remainder } = parseSseBuffer(chunk);
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[0], {
+    event: "ping",
+    data: "{\"timestamp\":\"2026-12-19T00:00:00Z\"}",
+  });
+  assert.deepEqual(events[1], {
+    event: "assignment",
+    data: "{\"id\":\"gig-1\",\"trackingCode\":\"DYK-1\"}",
+  });
+  assert.deepEqual(events[2], {
+    event: "assignment_removed",
+    data: "{\"id\":\"gig-1\"}",
+  });
+  assert.equal(remainder, "event: status\ndata: {\"trackingCode\":\"DYK-1\"");
 });

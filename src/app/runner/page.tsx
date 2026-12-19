@@ -49,6 +49,8 @@ export default function RunnerConsolePage() {
 
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [activeRun, setActiveRun] = useState<RunnerAssignment | null>(null);
+  const [cashCollected, setCashCollected] = useState(false);
+  const [requestingHandoff, setRequestingHandoff] = useState(false);
   const [codeInput, setCodeInput] = useState("");
   const [submittingCode, setSubmittingCode] = useState(false);
   const [runError, setRunError] = useState<unknown>(null);
@@ -56,10 +58,12 @@ export default function RunnerConsolePage() {
 
   const cashSuspended = Boolean(user?.cashRunsSuspended);
   const runnerConsoleEnabled = isAuthenticated;
+  const userId = user?.id;
 
   const loadOpenGigs = useCallback(async () => {
     if (!runnerConsoleEnabled) {
       setGigs([]);
+      setActiveRun(null);
       setGigsError(null);
       setLoadingGigs(false);
       return;
@@ -68,8 +72,17 @@ export default function RunnerConsolePage() {
     setLoadingGigs(true);
     setGigsError(null);
     try {
-      const list = await apiClient.getOpenAssignments();
+      const [list, mine] = await Promise.all([
+        apiClient.getOpenAssignments(),
+        apiClient.getMyAssignments().catch(() => [] as RunnerAssignment[]),
+      ]);
       setGigs(list);
+      setActiveRun((prev) => {
+        if (prev && mine.some((r) => r.id === prev.id)) {
+          return mine.find((r) => r.id === prev.id) ?? prev;
+        }
+        return mine[0] ?? null;
+      });
     } catch (err) {
       setGigsError(err);
     } finally {
@@ -79,6 +92,8 @@ export default function RunnerConsolePage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      setGigs([]);
+      setActiveRun(null);
       if (!runnerConsoleEnabled) {
         setLoadingGigs(false);
         return;
@@ -86,22 +101,33 @@ export default function RunnerConsolePage() {
       void loadOpenGigs();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [runnerConsoleEnabled, loadOpenGigs]);
+  }, [runnerConsoleEnabled, userId, loadOpenGigs]);
 
   const { streamStatus } = useSse<RunnerAssignment>({
     path: "/api/v1/stream/runner/assignments",
-    enabled: runnerConsoleEnabled && online && !activeRun,
-    onEvent: (newGig) => {
-      setGigs((prev) => {
-        if (prev.some((g) => g.id === newGig.id)) return prev;
-        return [newGig, ...prev];
-      });
+    enabled: runnerConsoleEnabled && online,
+    onNamedEvent: (eventName, payload) => {
+      if (eventName === "assignment") {
+        const newGig = payload as RunnerAssignment;
+        if (!newGig?.id) return;
+        setGigs((prev) => {
+          if (prev.some((g) => g.id === newGig.id)) return prev;
+          return [newGig, ...prev];
+        });
+      } else if (eventName === "assignment_removed") {
+        const removed = payload as { id?: string; deliveryRequestId?: string };
+        const removedId = removed.id || removed.deliveryRequestId;
+        if (!removedId) return;
+        setGigs((prev) => prev.filter((g) => g.id !== removedId && g.deliveryRequestId !== removedId));
+      }
     },
     onFallbackPoll: () => {
       void loadOpenGigs();
     },
     pollIntervalMs: 8000,
   });
+
+  const activeDeliveryRequestId = activeRun?.deliveryRequestId;
 
   useEffect(() => {
     if (!online || !runnerConsoleEnabled) {
@@ -123,6 +149,7 @@ export default function RunnerConsolePage() {
           heading: typeof pos.coords.heading === "number" && Number.isFinite(pos.coords.heading)
             ? pos.coords.heading
             : undefined,
+          deliveryRequestId: activeDeliveryRequestId,
         };
         setRunnerPos({ lat: coords.lat, lng: coords.lng });
         setGpsStatus("active");
@@ -152,7 +179,7 @@ export default function RunnerConsolePage() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [online, runnerConsoleEnabled]);
+  }, [online, runnerConsoleEnabled, activeDeliveryRequestId]);
 
   async function handleClaim(gig: RunnerAssignment) {
     if (gig.paymentMethod === "PHYSICAL_CASH" && cashSuspended) {
@@ -169,6 +196,7 @@ export default function RunnerConsolePage() {
     try {
       const claimed = await apiClient.claimAssignment(gig.id);
       setActiveRun(claimed);
+      setCashCollected(false);
       setGigs((prev) => prev.filter((g) => g.id !== gig.id));
       setCodeInput("");
       setCelebrationPayout(null);
@@ -193,6 +221,25 @@ export default function RunnerConsolePage() {
     }
   }
 
+  async function handleRequestHandoffPayment() {
+    if (!activeRun) return;
+    setRequestingHandoff(true);
+    setRunError(null);
+    try {
+      const info = await apiClient.requestHandoffPayment(activeRun.id);
+      setActiveRun((prev) => (prev ? { ...prev, status: "AWAITING_HANDOFF_PAYMENT" } : prev));
+      emitToast({
+        level: "success",
+        title: "Handoff Link Ready",
+        message: `Recipient payment link ${info.sharePath} generated.`,
+      });
+    } catch (err) {
+      setRunError(err);
+    } finally {
+      setRequestingHandoff(false);
+    }
+  }
+
   async function handleAdvanceRun() {
     if (!activeRun) return;
     if (!/^\d{4}$/.test(codeInput)) {
@@ -204,6 +251,20 @@ export default function RunnerConsolePage() {
       return;
     }
 
+    if (
+      activeRun.status !== "RUNNER_ASSIGNED" &&
+      activeRun.status !== "AT_PICKUP" &&
+      activeRun.paymentMethod === "PHYSICAL_CASH" &&
+      !cashCollected
+    ) {
+      emitToast({
+        level: "error",
+        title: "Confirm Cash Collected",
+        message: "Check the box confirming you collected the cash delivery fee.",
+      });
+      return;
+    }
+
     setSubmittingCode(true);
     setRunError(null);
     try {
@@ -211,11 +272,16 @@ export default function RunnerConsolePage() {
         const updated = await apiClient.confirmPickup(activeRun.id, codeInput);
         setActiveRun(updated);
         setCodeInput("");
-        emitToast({ level: "success", message: "Pickup verified! Walk to dropoff." });
+        emitToast({ level: "success", message: "Pickup verified! Head to dropoff." });
       } else {
-        const completed = await apiClient.completeDelivery(activeRun.id, codeInput);
+        const completed = await apiClient.completeDelivery(
+          activeRun.id,
+          codeInput,
+          activeRun.paymentMethod === "PHYSICAL_CASH" && cashCollected
+        );
         setCelebrationPayout(completed.runnerPayoutPesewas);
         setCodeInput("");
+        setCashCollected(false);
         emitToast({
           level: "success",
           title: "Delivery Completed!",
@@ -419,9 +485,11 @@ export default function RunnerConsolePage() {
                 <h2 className="text-base font-bold text-zinc-900 dark:text-white">
                   {celebrationPayout !== null
                     ? "Run Complete!"
-                    : activeRun.status === "IN_TRANSIT"
-                      ? "In Transit to Dropoff"
-                      : "Head to Pickup"}
+                    : activeRun.status === "AWAITING_HANDOFF_PAYMENT"
+                      ? "Awaiting Handoff Payment"
+                      : activeRun.status === "IN_TRANSIT"
+                        ? "In Transit to Dropoff"
+                        : "Head to Pickup"}
                 </h2>
               </div>
               <button
@@ -496,19 +564,45 @@ export default function RunnerConsolePage() {
 
                 <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/70">
                   <p className="text-zinc-500 dark:text-zinc-400">
-                    {activeRun.status === "IN_TRANSIT" ? "Deliver to" : "Pick up from"}
+                    {activeRun.status === "RUNNER_ASSIGNED" || activeRun.status === "AT_PICKUP"
+                      ? "Pick up from"
+                      : "Deliver to"}
                   </p>
                   <p className="mt-0.5 text-sm font-semibold text-zinc-900 dark:text-white">
-                    {activeRun.status === "IN_TRANSIT"
-                      ? activeRun.dropoffLabel
-                      : activeRun.pickupLabel}
+                    {activeRun.status === "RUNNER_ASSIGNED" || activeRun.status === "AT_PICKUP"
+                      ? activeRun.pickupLabel
+                      : activeRun.dropoffLabel}
                   </p>
                   {activeRun.paymentMethod === "PHYSICAL_CASH" &&
                     typeof activeRun.deliveryFeePesewas === "number" && (
-                      <p className="mt-1 inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        Collect {formatPesewas(activeRun.deliveryFeePesewas)} cash at handoff
-                      </p>
+                      <div className="mt-2 space-y-1.5">
+                        <p className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Collect {formatPesewas(activeRun.deliveryFeePesewas)} cash at handoff
+                        </p>
+                        {activeRun.status !== "RUNNER_ASSIGNED" && activeRun.status !== "AT_PICKUP" && (
+                          <label className="flex items-center gap-2 text-[11px] font-medium text-zinc-800 dark:text-zinc-200">
+                            <input
+                              type="checkbox"
+                              checked={cashCollected}
+                              onChange={(e) => setCashCollected(e.target.checked)}
+                              className="h-4 w-4 rounded accent-emerald-500"
+                            />
+                            I have collected the cash fee
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  {activeRun.paymentMethod === "MOMO_PAY_AFTER_DELIVERY" &&
+                    activeRun.status === "IN_TRANSIT" && (
+                      <button
+                        type="button"
+                        disabled={requestingHandoff}
+                        onClick={() => void handleRequestHandoffPayment()}
+                        className="mt-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-500/25 disabled:opacity-60 dark:text-sky-300"
+                      >
+                        {requestingHandoff ? "Requesting..." : "Request MoMo Handoff Payment"}
+                      </button>
                     )}
                 </div>
 
@@ -517,9 +611,9 @@ export default function RunnerConsolePage() {
                     htmlFor="run-pin-input"
                     className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
                   >
-                    {activeRun.status === "IN_TRANSIT"
-                      ? "Enter Recipient's 4-Digit Delivery PIN"
-                      : "Enter Sender's 4-Digit Pickup Code"}
+                    {activeRun.status === "RUNNER_ASSIGNED" || activeRun.status === "AT_PICKUP"
+                      ? "Enter Sender's 4-Digit Pickup Code"
+                      : "Enter Recipient's 4-Digit Delivery PIN"}
                   </label>
                   <input
                     id="run-pin-input"

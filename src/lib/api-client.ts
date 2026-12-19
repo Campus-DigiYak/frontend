@@ -16,6 +16,7 @@ import type {
   DeliveryHistoryEntry,
   DeliveryOrder,
   DeliveryQuote,
+  HandoffPaymentInfo,
   Landmark,
   LandmarkCategory,
   LedgerAuditSummary,
@@ -23,6 +24,7 @@ import type {
   OptInVendorRequest,
   OverridePostpaidRequest,
   PageResponse,
+  PaymentIntentResponse,
   PaymentLinkResponse,
   ProblemDetails,
   PublicTrackingResponse,
@@ -540,6 +542,12 @@ export const apiClient = {
     });
   },
 
+  getMyAssignments(): Promise<RunnerAssignment[]> {
+    return request<RunnerAssignment[]>("/api/v1/dispatch/assignments/mine", {
+      silentToast: true,
+    });
+  },
+
   claimAssignment(assignmentId: string): Promise<RunnerAssignment> {
     return request<RunnerAssignment>(
       `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/claim`,
@@ -559,12 +567,25 @@ export const apiClient = {
     );
   },
 
-  completeDelivery(assignmentId: string, deliveryPin: string): Promise<RunnerAssignment> {
+  requestHandoffPayment(assignmentId: string): Promise<HandoffPaymentInfo> {
+    return request<HandoffPaymentInfo>(
+      `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/handoff-payment`,
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  completeDelivery(
+    assignmentId: string,
+    deliveryPin: string,
+    cashCollected = false
+  ): Promise<RunnerAssignment> {
     return request<RunnerAssignment>(
       `/api/v1/dispatch/assignments/${encodeURIComponent(assignmentId)}/complete`,
       {
         method: "POST",
-        body: { deliveryPin },
+        body: { deliveryPin, cashCollected },
       }
     );
   },
@@ -596,12 +617,25 @@ export const apiClient = {
     });
   },
 
-  approveMockPayment(reference: string): Promise<{ status: string; reference: string }> {
-    return request<{ status: string; reference: string }>(
+  initializePayment(deliveryRequestId: string): Promise<PaymentIntentResponse> {
+    return request<PaymentIntentResponse>("/api/v1/payments/paystack/initialize", {
+      method: "POST",
+      body: { deliveryRequestId },
+    });
+  },
+
+  verifyPayment(reference: string): Promise<PaymentIntentResponse> {
+    return request<PaymentIntentResponse>("/api/v1/payments/paystack/verify", {
+      method: "POST",
+      body: { reference },
+    });
+  },
+
+  approveMockPayment(reference: string): Promise<PaymentIntentResponse> {
+    return request<PaymentIntentResponse>(
       `/api/v1/payments/mock/${encodeURIComponent(reference)}/approve`,
       {
         method: "POST",
-        skipAuth: true,
       }
     );
   },
