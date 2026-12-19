@@ -69,6 +69,6 @@ NEXT_PUBLIC_MAP_STYLE_URL=https://tiles.openfreemap.org/styles/liberty
 ```
 
 ### Backend Checklist
-- Ensure PostgreSQL (PostGIS) and Redis are running and Spring Boot is started on `http://localhost:8080`.
-- Implement the remaining planned Spring Boot controllers (`CampusController`, `AdminCampusController`, `RunnerDispatchController`, `RunnerLocationController`, `TrackingStreamController`, `WalletController`, `LedgerAuditController`, `MockMoMoController`, `PaymentWebhookController`) using the same camelCase DTO conventions as `AuthDtos` and `DeliveryDtos`.
-- For Paystack/Stripe production webhooks, also ensure `PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET` are configured in the backend environment.
+- Ensure PostgreSQL (PostGIS on port `5433`) and Redis (`6379`) are running and Spring Boot is started on `http://localhost:8080`.
+- All backend controllers (`CampusController`, `AdminCampusController`, `RunnerDispatchController`, `RunnerLocationController` with Redis GEO + PostGIS `V17` trail persistence, `TrackingStreamController`, `WalletController`, `LedgerAuditController`, `PaymentsController`, `MockMoMoController`, `PaymentWebhookController`) are implemented.
+- For Paystack/Stripe production webhooks and Google Sign-In verification, ensure `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, and `GOOGLE_CLIENT_ID` are configured in `backend/.env` or the process environment.
